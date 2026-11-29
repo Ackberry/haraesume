@@ -13,8 +13,8 @@ import (
 const (
 	AppVersion                 = "0.1.0"
 	DefaultPort                = "3001"
-	OpenRouterBaseURL          = "https://openrouter.ai/api/v1/chat/completions"
-	OpenRouterModel            = "anthropic/claude-sonnet-4"
+	DeepSeekChatURL            = "https://api.deepseek.com/chat/completions"
+	DefaultDeepSeekModel       = "deepseek-flash"
 	MaxMultipartMemory         = 16 << 20
 	DefaultApplicationsDirName = "applications"
 	AnonymousUserID            = "anonymous-user"
