@@ -2,7 +2,7 @@
 
 Web app that tailors a LaTeX resume to a job description and compiles a one-page PDF.
 
-Sign in with Google, upload a `.tex` resume, optionally add extra projects, paste a job description, and review a deterministic fit report. Optimization rewrites the resume through OpenRouter. PDF export compiles that LaTeX with `latexmk` and tightens spacing toward a single page. A separate builder turns a form into a PDF with no model call.
+Sign in with Google, upload a `.tex` resume, optionally add extra projects, paste a job description, and review a deterministic fit report. Optimization rewrites the resume through DeepSeek. PDF export compiles that LaTeX with `latexmk` and tightens spacing toward a single page. A separate builder turns a form into a PDF with no model call.
 
 ![Go](https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB)
@@ -14,7 +14,7 @@ Sign in with Google, upload a `.tex` resume, optionally add extra projects, past
 - **LaTeX upload** — `.tex` only; the base resume is stored in Firestore
 - **Extra projects** — optional pool the optimizer can draw into the Projects section
 - **Fit analysis** — deterministic skill coverage, gaps, ATS warnings, and weak bullets (`backend/analysis`)
-- **LLM rewrite** — OpenRouter chat completions using `anthropic/claude-sonnet-4`, hardcoded in `backend/config/config.go`
+- **LLM rewrite** — DeepSeek chat completions, defaulting to `deepseek-flash` with thinking disabled
 - **PDF export** — `latexmk` first, then `tectonic`, `xelatex`, and `pdflatex`, with single-page tightening
 - **Resume builder** — structured form rendered to LaTeX and compiled, with no LLM
 
@@ -33,7 +33,7 @@ flowchart LR
   Upload["Upload .tex"] --> Projects["Extra projects\noptional"]
   Projects --> JD["Job description"]
   JD --> Fit["Fit analysis\ndeterministic Go"]
-  Fit --> Opt["POST /api/optimize\nOpenRouter rewrite"]
+  Fit --> Opt["POST /api/optimize\nDeepSeek rewrite"]
   Opt --> PDF["POST /api/generate-pdf\nlatexmk"]
 ```
 
@@ -46,7 +46,7 @@ flowchart LR
 | Auth | Firebase Authentication (Google). ID tokens are checked in `backend/auth/firebase.go` |
 | Base resume | Cloud Firestore, collection `resumes`, document id = Firebase uid, 7-day `expire_at` |
 | Fit analysis | Deterministic Go in `backend/analysis` |
-| LLM | OpenRouter at `https://openrouter.ai/api/v1/chat/completions`, model `anthropic/claude-sonnet-4` |
+| Go inference | [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) at `https://api.deepseek.com/chat/completions` |
 | PDF | TeX Live. Compiler order: `latexmk`, `tectonic`, `xelatex`, `pdflatex` |
 | Edge | nginx in the frontend container proxies `/api` and `/health` |
 | Hosting | Railway. A `/data` volume holds generated PDFs and the API waitlist file |
@@ -62,7 +62,7 @@ haraesume/
 │   ├── builder/             # form-to-PDF resume builder
 │   ├── config/              # env loading, model constant, /data paths
 │   ├── latex/               # parse, package check, compile
-│   ├── llm/                 # OpenRouter client and resume optimizer
+│   ├── llm/                 # DeepSeek client and resume optimizer
 │   ├── resume/              # handlers, in-memory state, Firestore storage
 │   ├── waitlist/            # JSON waitlist store and admin API
 │   ├── agents/              # standalone Python CLI (not called by the API)
@@ -85,7 +85,7 @@ haraesume/
 - TeX Live with `latexmk` for local PDF compilation (`tectonic`, `xelatex`, and `pdflatex` are fallbacks)
 - A Firebase project with Google sign-in and Firestore
 - A Google service account that can read and write Firestore
-- An OpenRouter API key
+- A DeepSeek API key for resume tailoring
 
 ## Local development
 
@@ -94,7 +94,7 @@ haraesume/
 From `backend/`:
 
 ```bash
-export OPENROUTER_API_KEY="your-openrouter-api-key"
+export DEEPSEEK_API_KEY="your-deepseek-api-key"
 export AUTH_PROVIDER="firebase"
 export FIREBASE_PROJECT_ID="your-firebase-project-id"
 export GOOGLE_APPLICATION_CREDENTIALS="/absolute/path/to/service-account.json"
@@ -143,7 +143,8 @@ The **build** tab collects heading, education, experience, projects, skills, and
 
 | Variable | Description |
 | --- | --- |
-| `OPENROUTER_API_KEY` | Required when an LLM route runs (`/api/optimize`, `/api/generate-application-package`, and company-name lookup during PDF save). |
+| `DEEPSEEK_API_KEY` | Backend credential for resume tailoring and model-assisted company lookup. PDF export falls back to heuristic company lookup if the model call fails. |
+| `DEEPSEEK_MODEL` | Optional model override. Defaults to `deepseek-flash`. The Go client sends requests with thinking disabled. |
 | `AUTH_PROVIDER` | `firebase` requires Firebase ID tokens. Unset uses a shared anonymous identity. |
 | `FIREBASE_PROJECT_ID` | Required. Token audience and Firestore project. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a service account JSON with Firestore access. |
@@ -153,8 +154,6 @@ The **build** tab collects heading, education, experience, projects, skills, and
 | `ADMIN_UIDS` | Comma-separated Firebase uids allowed to call the waitlist admin routes. |
 | `RESEND_API_KEY` | Optional. Sends the waitlist signup confirmation from the Go API. |
 | `RESEND_FROM_EMAIL` | From address for that email. Default `onboarding@resend.dev`. |
-
-The Go API always sends `anthropic/claude-sonnet-4`. `OPENROUTER_MODEL` is read only by the Python CLI.
 
 ### Frontend (Vite, build time)
 
@@ -178,7 +177,7 @@ The Go API always sends `anthropic/claude-sonnet-4`. `OPENROUTER_MODEL` is read 
 | --- | --- |
 | Base resume | Firestore `resumes/{uid}`: `tex_content`, `uploaded_at`, `expire_at` (seven days after upload), `file_size`. An expired document is treated as missing. Physical deletion depends on a Firestore TTL policy on `expire_at`. |
 | Job description, optimized LaTeX, extra projects | Process memory. Saving a job description clears the optimized resume. Uploading a base resume clears both the optimized resume and the extra-project pool. |
-| Generated PDFs | `APPLICATIONS_ROOT_PATH/<user-hash>/<company>/`. The intermediate `.tex` is removed after compile. The company folder name comes from an OpenRouter lookup, with a regex heuristic if that call fails. |
+| Generated PDFs | `APPLICATIONS_ROOT_PATH/<user-hash>/<company>/`. The intermediate `.tex` is removed after compile. The company folder name comes from a DeepSeek lookup, with a regex heuristic if that call fails. |
 | Waitlist used by the API and admin routes | JSON file: `/data/waitlist.json` when `/data` exists, otherwise `state/waitlist.json` relative to the process working directory. |
 | Waitlist used by the signup form | Firestore collection `waitlist`, document id = email, field `status` (`pending`, `invited`, or `approved`). |
 
@@ -207,11 +206,21 @@ Production runs on Railway as those two containers. The public service is the fr
 
 On the backend service:
 
-- Set `AUTH_PROVIDER=firebase`, `FIREBASE_PROJECT_ID`, `OPENROUTER_API_KEY`, and `GOOGLE_APPLICATION_CREDENTIALS_JSON`.
+- Set `AUTH_PROVIDER=firebase`, `FIREBASE_PROJECT_ID`, and `GOOGLE_APPLICATION_CREDENTIALS_JSON`.
+- In the backend service’s **Variables** tab, add `DEEPSEEK_API_KEY` as a service secret and set `DEEPSEEK_MODEL` if you need a model override. Apply the staged variables to the deployment that includes the DeepSeek client. [Railway service variables](https://docs.railway.com/variables)
 - Mount a volume at `/data`. Generated PDFs then default to `/data/applications`, and the API waitlist file defaults to `/data/waitlist.json`. Railway disk without that volume does not survive a redeploy.
 - Base resumes stay in Firestore, not on the volume.
 
 `functions/` is a Firebase Cloud Function. When a Firestore `waitlist/{email}` document changes to `approved`, it emails the user through Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`). `APP_URL` defaults to `https://haraesume.ackberry.dev`.
+
+### DeepSeek deployment smoke test
+
+1. Check that `GET /health` reports `healthy`. Sign in with a waitlist-approved test account.
+2. Upload a synthetic `.tex` resume and paste a synthetic job description with an explicit company name, such as Example Observatory.
+3. Run the fit check and optimize the resume. Confirm that `POST /api/optimize` returns HTTP 200, complete `optimized_latex`, and a nonempty `changes_summary`.
+4. Download the PDF. Confirm that it opens as one page, contains the tailored content, and uses the expected company name. Check the backend logs for any company-lookup fallback.
+
+If the fit screen blocks the browser check, exercise the Go backend separately with authenticated requests in the same order. Use `/api/upload-resume`, `/api/job-description`, `/api/analyze-fit`, `/api/optimize`, and `/api/generate-pdf`. Record the browser check separately.
 
 ## API
 
@@ -240,7 +249,6 @@ Protected routes expect `Authorization: Bearer <Firebase ID token>` when `AUTH_P
 
 ## Roadmap
 
-- Move inference off OpenRouter and Claude to DeepSeek's own API.
 - Add a persistent project library (projects and bullets, with embeddings). For a pasted job description, the app picks relevant projects and adds role-relevant technical skills, with far less bullet rewriting.
 
 Tracked in [#43](https://github.com/Ackberry/haraesume/issues/43) and [#44](https://github.com/Ackberry/haraesume/issues/44).

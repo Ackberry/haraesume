@@ -2,14 +2,14 @@
 
 ## Scope
 
-This guide describes the source as of `89a8baa`, the `main` revision used as the documentation baseline.
+This guide describes Haraesume’s runtime architecture and development workflow.
 
 ## 1. Runtime boundaries
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
 | React and Vite frontend | Firebase Google sign-in, waitlist UI, resume upload and tailoring, resume builder, and PDF download | [App](frontend/src/App.tsx), [Firebase setup](frontend/src/firebase.ts) |
-| Go HTTP service | Authenticated resume workflows, Firestore persistence, OpenRouter calls, LaTeX compilation, and waitlist APIs | [Routes and startup](backend/main.go) |
+| Go HTTP service | Authenticated resume workflows, Firestore persistence, DeepSeek calls, LaTeX compilation, and waitlist APIs | [Routes and startup](backend/main.go) |
 | Python LangGraph | Standalone CLI for resume and job matching | [LangChain and LangGraph specification](backend/agents/README.md) |
 
 The browser calls the Go API through the Vite proxy in development and Nginx in the frontend container. The Go route handlers have no dependency on the Python graph. The backend image includes the graph and its Python dependencies alongside the Go binary and TeX Live. [Vite configuration](frontend/vite.config.ts), [Nginx configuration](frontend/nginx.conf.template), [Backend image](backend/Dockerfile)
@@ -20,7 +20,7 @@ The browser calls the Go API through the Vite proxy in development and Nginx in 
 
 1. The user uploads a UTF-8 `.tex` resume or reuses their saved base resume, then submits a job description. Both inputs go through length checks and sanitization. [Resume handlers](backend/resume/handler.go)
 2. The web app runs a deterministic Go fit check on the base resume and job description before tailoring. The report covers skill coverage, missing must-have skills, strengths, ATS warnings, weak bullets, and recommendations. [Fit analyzer](backend/analysis/analyzer.go), [App](frontend/src/App.tsx)
-3. `llm.OptimizeResume` ranks candidate technical skills using a curated dictionary and job-description signals. An optional user-supplied project pool lets the model select among original and additional projects. The optimizer wraps the inputs as untrusted data and asks OpenRouter for complete LaTeX followed by a `---CHANGES---` summary. The prompt asks for at most five new technical skills and a one-page result. [Optimizer](backend/llm/optimizer.go), [Input handling](backend/llm/sanitize.go)
+3. `llm.OptimizeResume` ranks candidate technical skills using a curated dictionary and job-description signals. An optional user-supplied project pool lets the model select among original and additional projects. The optimizer wraps the inputs as untrusted data and asks DeepSeek for complete LaTeX followed by a `---CHANGES---` summary. The prompt asks for at most five new technical skills and a one-page result. [Optimizer](backend/llm/optimizer.go), [Input handling](backend/llm/sanitize.go)
 4. The response parser requires LaTeX document boundaries and extracts the summary when available. The optimizer restores matching Experience and Leadership sections from the base resume, restores Projects when the additional pool is empty, and reorders technical skills for job relevance. Restoration depends on recognizable section names in both documents. The five-skill limit and factual accuracy depend on model compliance. [Optimizer](backend/llm/optimizer.go), [LaTeX parser](backend/latex/parser.go)
 5. Export compiles the active resume, preferring the optimized version when present. Company resolution prompts for a JSON object, parses the result permissively, and uses regex heuristics on agent errors. It can return `Unknown Company`. The download API returns base64 PDF data and metadata. [Resume handlers](backend/resume/handler.go), [Company resolution](backend/llm/company.go)
 6. The application-package endpoint runs optimization, resolves the company, then writes a resume PDF under a user- and company-specific directory. It cleans up its intermediate `.tex` and reports PDF generation or save errors in `pdf_warnings`. Cover-letter generation was removed in `51d7733`. [Resume handlers](backend/resume/handler.go), [Routes](backend/main.go)
@@ -80,10 +80,13 @@ The optimization and application-package routes share a per-user rate limiter. [
 | --- | --- |
 | Frontend | `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID` configure Firebase. |
 | Go identity and storage | `AUTH_PROVIDER=firebase` enables token validation. `FIREBASE_PROJECT_ID` is required for Firestore, which uses Google application credentials. The container entrypoint can load credentials from `GOOGLE_APPLICATION_CREDENTIALS_JSON`. |
-| Go inference | `OPENROUTER_API_KEY` is read when making an LLM call. The endpoint and `anthropic/claude-sonnet-4` model are constants in Go. |
+| Go inference | The shared client sends resume tailoring and company lookup to DeepSeek Chat Completions. It reads `DEEPSEEK_API_KEY` and optional `DEEPSEEK_MODEL` when making a call. The default model is `deepseek-flash` with thinking disabled. |
+| Python CLI inference | The standalone CLI reads its own OpenRouter or OpenAI credentials and model configuration. [Python agent configuration](backend/agents/README.md#model-calls-and-fallbacks) |
 | Go operations | `PORT` defaults to `3001`. `APPLICATIONS_ROOT_PATH` overrides the PDF artifact root. `ADMIN_UIDS`, `RESEND_API_KEY`, and `RESEND_FROM_EMAIL` configure waitlist administration and email. |
 
 [Frontend configuration](frontend/src/firebase.ts), [Go configuration](backend/config/config.go), [Container entrypoint](backend/entrypoint.sh), [Go inference client](backend/llm/client.go)
+
+See the [DeepSeek deployment smoke test](README.md#deepseek-deployment-smoke-test) for checking the live Go workflow.
 
 ## 5. Architecture decisions in Git history
 
