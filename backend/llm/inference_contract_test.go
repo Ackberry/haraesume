@@ -94,7 +94,7 @@ func (fn modelRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error
 
 func stubModelResponse(t *testing.T, status int, content string) {
 	t.Helper()
-	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("DEEPSEEK_API_KEY", "test-key")
 
 	body := content
 	if status == http.StatusOK {
@@ -105,12 +105,19 @@ func stubModelResponse(t *testing.T, status int, content string) {
 		body = fmt.Sprintf(`{"choices":[{"message":{"content":%s}}]}`, encoded)
 	}
 
+	stubModelTransport(t, func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+}
+
+func stubModelTransport(t *testing.T, roundTrip modelRoundTripFunc) {
+	t.Helper()
 	// The stub replaces the default HTTP client for this test. Keep callers sequential.
 	originalClient := http.DefaultClient
 	calls := 0
-	http.DefaultClient = &http.Client{Transport: modelRoundTripFunc(func(*http.Request) (*http.Response, error) {
+	http.DefaultClient = &http.Client{Transport: modelRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return roundTrip(req)
 	})}
 	t.Cleanup(func() {
 		http.DefaultClient = originalClient
