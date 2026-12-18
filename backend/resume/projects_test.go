@@ -77,8 +77,9 @@ func TestProjectLibrary(t *testing.T) {
 	}
 	t.Run("optimizer includes the saved library after restart", func(t *testing.T) {
 		t.Setenv("DEEPSEEK_API_KEY", "workflow-test-key")
+		requireTeXCompiler(t)
 		model := stubWorkflowModel(t, modelReply{4096, 200, tailoredWorkflowResume() + "\n---CHANGES---\n" + workflowSummary})
-		if _, _, err := h.optimizeAndStore(ctx, uid, workflowResume, workflowJob); err != nil {
+		if _, _, _, err := h.optimizeAndStore(ctx, uid, workflowResume, workflowJob); err != nil {
 			t.Fatal(err)
 		}
 		if len(model.requests) != 1 || len(model.requests[0].Messages) != 2 ||

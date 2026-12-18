@@ -33,6 +33,7 @@ const workflowJob = "Company: Example Observatory\nRequired: Go service developm
 const workflowSummary = "- Prioritized Go."
 
 func TestOptimizeAndExportResumeWithDeepSeek(t *testing.T) {
+	requireTeXCompiler(t)
 	handler, outputRoot := newInferenceWorkflow(t)
 	optimized := tailoredWorkflowResume()
 
@@ -130,6 +131,9 @@ func assertOptimizedResume(t *testing.T, handler *Handler, document, summary str
 
 func requireTeXCompiler(t *testing.T) {
 	t.Helper()
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("PDF workflow requires Poppler pdfinfo")
+	}
 	for _, name := range []string{"latexmk", "tectonic", "xelatex", "pdflatex"} {
 		if _, err := exec.LookPath(name); err == nil {
 			return

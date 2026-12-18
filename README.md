@@ -2,7 +2,7 @@
 
 Web app that tailors a LaTeX resume to a job description and compiles a one-page PDF.
 
-Sign in with Google, upload a `.tex` resume, optionally add extra projects, paste a job description, and review a deterministic fit report. Optimization rewrites the resume through DeepSeek. PDF export compiles that LaTeX with `latexmk` and tightens spacing toward a single page. A separate builder turns a form into a PDF with no model call.
+Sign in with Google, upload a `.tex` resume, optionally add extra projects, paste a job description, and review a deterministic fit report. Optimization rewrites the resume through DeepSeek. The backend compiles the tailored LaTeX and verifies one physical page with Poppler `pdfinfo` before saving the result. A separate builder turns a form into a PDF with no model call.
 
 ![Go](https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB)
@@ -27,6 +27,8 @@ Sign in with Google, upload a `.tex` resume, optionally add extra projects, past
 5. Download the PDF (`POST /api/generate-pdf`).
 
 A returning user with an unexpired base resume starts at the extra-projects step.
+
+For Projects and Projects & Open Source sections using `\resumeProjectHeading` lists, the optimizer prefers matches to required job terms and keeps original projects on ties. If spacing adjustments cannot fit the selection on one page, it removes secondary bullets starting with the lowest-ranked projects, then drops whole projects from the bottom. At least one entry remains. Skip preserves project content. If the document still overflows or the page count cannot be verified, generation returns an error.
 
 ```mermaid
 flowchart LR
@@ -82,7 +84,7 @@ haraesume/
 
 - Go 1.25+
 - Node.js 22+ (the frontend image uses Node 22)
-- TeX Live with `latexmk` for local PDF compilation (`tectonic`, `xelatex`, and `pdflatex` are fallbacks)
+- Poppler `pdfinfo` and TeX Live with `latexmk` for local PDF compilation (`tectonic`, `xelatex`, and `pdflatex` are fallbacks)
 - A Firebase project with Google sign-in and Firestore
 - A Google service account that can read and write Firestore
 - A DeepSeek API key for resume tailoring
@@ -196,7 +198,7 @@ docker compose up --build
 | Service | Image | Published port |
 | --- | --- | --- |
 | `frontend` | Node 22 build, then nginx | `8080` |
-| `backend` | Go 1.25 binary, Python 3.11, TeX Live, `latexmk` | `3001` |
+| `backend` | Go 1.25 binary, Python 3.11, TeX Live, `latexmk`, Poppler | `3001` |
 
 Compose loads `frontend/.env` and `backend/.env` into the containers. The frontend image also needs `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID` as build args. Compose takes those from the shell or a repo-root `.env`. Vite inlines them into the static bundle, so setting them only on the running nginx container does not change the app.
 

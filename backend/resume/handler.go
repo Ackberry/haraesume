@@ -268,16 +268,20 @@ func (h *Handler) loadTailoringInputs(w http.ResponseWriter, r *http.Request, us
 	return resume, jobDescription, true
 }
 
-func (h *Handler) optimizeAndStore(ctx context.Context, userID, resume, jobDescription string) (optimizedLatex, changesSummary string, err error) {
+func (h *Handler) optimizeAndStore(ctx context.Context, userID, resume, jobDescription string) (optimizedLatex, changesSummary string, pdf []byte, err error) {
 	projects, err := h.loadExtraProjects(ctx, userID)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	optimizedLatex, changesSummary, err = llm.OptimizeResume(resume, jobDescription, projects)
+	if err != nil {
+		return "", "", nil, err
+	}
+	optimizedLatex, pdf, err = llm.FitProjects(optimizedLatex, len(projects) > 0)
 	if err == nil {
 		h.state.SetOptimizedResume(userID, optimizedLatex)
 	}
-	return optimizedLatex, changesSummary, err
+	return optimizedLatex, changesSummary, pdf, err
 }
 
 func (h *Handler) OptimizeResume(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +296,7 @@ func (h *Handler) OptimizeResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	optimizedLatex, changesSummary, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
+	optimizedLatex, changesSummary, _, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, fmt.Sprintf("Resume optimization failed: %v", err))
 		return
@@ -332,7 +336,7 @@ func (h *Handler) GenerateApplicationPackage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	optimizedLatex, changesSummary, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
+	optimizedLatex, changesSummary, resumePDF, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, fmt.Sprintf("Resume generation failed: %v", err))
 		return
@@ -370,10 +374,7 @@ func (h *Handler) GenerateApplicationPackage(w http.ResponseWriter, r *http.Requ
 
 	var pdfWarnings []string
 	resumePDFPath := filepath.Join(outputDir, resumeBaseFilename+".pdf")
-	resumePDF, err := latex.CompileToSinglePagePDF(optimizedLatex)
-	if err != nil {
-		pdfWarnings = append(pdfWarnings, "Resume PDF generation failed: "+err.Error())
-	} else if err := os.WriteFile(resumePDFPath, resumePDF, 0o600); err != nil {
+	if err := os.WriteFile(resumePDFPath, resumePDF, 0o600); err != nil {
 		pdfWarnings = append(pdfWarnings, "Resume PDF save failed: "+err.Error())
 	} else {
 		response.ResumePDFPath = safeAbsPath(resumePDFPath)
