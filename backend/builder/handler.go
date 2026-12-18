@@ -17,7 +17,7 @@ type Handler struct {
 
 func NewHandler() *Handler {
 	funcMap := template.FuncMap{
-		"esc": EscapeLatex,
+		"esc": latex.EscapeLatex,
 		"hasSkills": func(s SkillsData) bool {
 			return s.Languages != "" || s.Frameworks != "" || s.Databases != "" || s.Infrastructure != ""
 		},

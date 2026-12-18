@@ -35,7 +35,7 @@ Example University, B.S. in Computer Science
 		t.Fatalf("OptimizeResume returned an error: %v", err)
 	}
 
-	wantLaTeX := strings.Replace(baseResume, "Example University, B.S. in Computer Science", "B.S. in Computer Science, Example University", 1)
+	wantLaTeX := baseResume
 	if gotLaTeX != wantLaTeX {
 		t.Errorf("OptimizeResume LaTeX = %q, want %q", gotLaTeX, wantLaTeX)
 	}

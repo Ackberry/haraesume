@@ -25,10 +25,12 @@ const workflowResume = `\documentclass{article}
 Maintained a Go service.
 \section{Education}
 Example University, B.S. in Computer Science
+\section{Technical Skills}
+Python, Go
 \end{document}`
 
 const workflowJob = "Company: Example Observatory\nRequired: Go service development."
-const workflowSummary = "- Clarified the education entry."
+const workflowSummary = "- Prioritized Go."
 
 func TestOptimizeAndExportResumeWithDeepSeek(t *testing.T) {
 	handler, outputRoot := newInferenceWorkflow(t)
@@ -101,7 +103,7 @@ func newInferenceWorkflow(t *testing.T) (*Handler, string) {
 }
 
 func tailoredWorkflowResume() string {
-	return strings.Replace(workflowResume, "Example University, B.S. in Computer Science", "B.S. in Computer Science, Example University", 1)
+	return strings.Replace(workflowResume, "Python, Go", "Go, Python", 1)
 }
 
 func postWorkflow(t *testing.T, path string, handler http.HandlerFunc, result any) {
