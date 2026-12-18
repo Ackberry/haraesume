@@ -19,6 +19,7 @@ var supportedResumePackages = map[string]struct{}{
 	"etoolbox":     {},
 	"fancyhdr":     {},
 	"fontawesome5": {},
+	"fontenc":      {},
 	"fullpage":     {},
 	"geometry":     {},
 	"graphicx":     {},
