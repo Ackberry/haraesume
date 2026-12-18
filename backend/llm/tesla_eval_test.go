@@ -76,3 +76,13 @@ func TestComplementaryEvidence(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLongProjectListKeepsNewCoverage(t *testing.T) {
+	var pool []projectBlock
+	for _, key := range []string{"a", "b", "c", "d", "e", "f", "g", "a"} {
+		pool = append(pool, projectBlock{score: 1, evidence: map[string]int{key: 1}})
+	}
+	if got := len(complementary(pool, 8)); got != 7 {
+		t.Fatalf("got %d entries", got)
+	}
+}

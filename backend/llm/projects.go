@@ -230,6 +230,10 @@ func complementary(pool []projectBlock, limit int) []projectBlock {
 				best, high = i, score
 			}
 		}
+		// Beyond six entries, spend more space only on new role coverage.
+		if len(result) >= 6 && len(covered) > 0 && high == pool[best].score {
+			break
+		}
 		result = append(result, pool[best])
 		for key := range pool[best].evidence {
 			covered[key] = true
@@ -291,7 +295,7 @@ func projectBullet(text string, weights map[string]int) (string, int) {
 			best, start, end = relevance, span[0], span[1]
 		}
 	}
-	if best == 0 && len(weights) > 0 {
+	if len(weights) > 0 && (best == 0 || start == 0 || canonical(text[start:end]) == "tests") {
 		if m := actionObject.FindStringSubmatchIndex(text); m != nil && m[3]-m[2] <= 45 {
 			start, end = m[2], m[3]
 		}

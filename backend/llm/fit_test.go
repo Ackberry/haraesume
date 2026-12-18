@@ -47,6 +47,16 @@ First page\newpage\setcounter{page}{1}Second page
 \usepackage{hyperref}
 \begin{document}`
 	doc := strings.Replace(projectResume, `\begin{document}`, preamble, 1)
+	section, _ := parseProjects(doc)
+	section.entries = append(section.entries, section.entries[0], section.entries[1], section.entries[0])
+	spaced, _, spacingErr := FitProjects(section.render(), true)
+	if spacingErr != nil || strings.Count(spaced, `\vspace{4pt}`) != 4 {
+		t.Fatalf("unexpected project spacing: %v %s", spacingErr, spaced)
+	}
+	again, _, repeatErr := FitProjects(spaced, true)
+	if repeatErr != nil || again != spaced {
+		t.Fatalf("spacing accumulated: %v", repeatErr)
+	}
 	doc = strings.Replace(doc, "Served HTTP requests.", strings.Repeat("Long evidence. ", 720), 1)
 	if _, _, err := FitProjects(doc, false); !errors.Is(err, latex.ErrTooManyPages) {
 		t.Fatalf("skip changed projects: %v", err)

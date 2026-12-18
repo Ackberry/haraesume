@@ -32,6 +32,21 @@ func (s projectSection) reduceProjects(cuts int) string {
 // FitProjects searches for the fewest cuts that yield a verified single page.
 // Only shorten a ranked list. Skip and unrecognized templates retain their content.
 func FitProjects(doc string, ranked bool) (string, []byte, error) {
+	// Try extra separation only at the original font size. If it costs
+	// a page, fall back to the unmodified template before making any cuts.
+	if ranked {
+		if section, ok := parseProjects(doc); ok && len(section.entries) >= 5 {
+			for i := 0; i < len(section.entries)-1; i++ {
+				if !strings.HasSuffix(strings.TrimSpace(section.entries[i].source), `\vspace{4pt}`) {
+					section.entries[i].source += "\\vspace{4pt}\n"
+				}
+			}
+			spaced := section.render()
+			if pdf, err := latex.CompileOnePage(spaced); err == nil {
+				return spaced, pdf, nil
+			}
+		}
+	}
 	fitted, pdf, err := latex.FitSinglePage(doc)
 	if !ranked || !errors.Is(err, latex.ErrTooManyPages) {
 		return fitted, pdf, err
