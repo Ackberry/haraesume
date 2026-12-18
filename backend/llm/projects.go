@@ -3,6 +3,7 @@ package llm
 import (
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 
 	"backend/analysis"
@@ -91,7 +92,7 @@ func (s projectSection) render() string {
 	return b.String()
 }
 
-func renderProject(p ExtraProject) (projectBlock, bool) {
+func renderForRole(p ExtraProject, weights map[string]int) (projectBlock, bool) {
 	clean := func(text string) string { return strings.Join(strings.Fields(text), " ") }
 	entry := projectBlock{name: clean(p.Name)}
 	if entry.name == "" {
@@ -107,14 +108,18 @@ func renderProject(p ExtraProject) (projectBlock, bool) {
 		heading += ` $|$ \emph{` + latex.EscapeLatex(tech) + `}`
 	}
 	var bullets []string
+	scores := map[string]int{}
 	for _, bullet := range p.Bullets {
 		if text := clean(bullet); text != "" {
-			bullets = append(bullets, `            \resumeItem{`+latex.EscapeLatex(text)+`}`)
+			formatted, score := projectBullet(text, weights)
+			scores[formatted] = score
+			bullets = append(bullets, formatted)
 		}
 	}
 	if len(bullets) == 0 {
 		return entry, false
 	}
+	sort.SliceStable(bullets, func(i, j int) bool { return scores[bullets[i]] > scores[bullets[j]] })
 	entry.source = `      \resumeProjectHeading
           {` + heading + `}{}
           \resumeItemListStart
@@ -243,7 +248,7 @@ func selectProjects(doc, job string, library []ExtraProject) string {
 	weights := jobTerms(job)
 	candidates := s.entries
 	for _, p := range library {
-		if entry, valid := renderProject(p); valid {
+		if entry, valid := renderForRole(p, weights); valid {
 			candidates = append(candidates, entry)
 		}
 	}
@@ -265,4 +270,35 @@ func selectProjects(doc, job string, library []ExtraProject) string {
 	}
 	s.entries = complementary(ranked, limit)
 	return s.render()
+}
+
+// Preserve complete claims and escape every fragment, including emphasized text.
+// Prefer role evidence, falling back to the object of a common action verb.
+var actionObject = regexp.MustCompile(`(?i)^(?:built|created|developed|implemented|added|integrated|automated|deployed|fixed) (?:an? |the )?(.+?) (?:that|with|to|for|by|on|from|and|in) `)
+
+func projectBullet(text string, weights map[string]int) (string, int) {
+	best, start, end, score := 0, 0, 0, 0
+	seen := map[string]bool{}
+	for _, span := range termRE.FindAllStringIndex(text, -1) {
+		word := canonical(text[span[0]:span[1]])
+		if !technicalTerms[word] || seen[word] {
+			continue
+		}
+		seen[word] = true
+		relevance := weights[word] + weights[capability[word]]
+		score += relevance
+		if relevance > best {
+			best, start, end = relevance, span[0], span[1]
+		}
+	}
+	if best == 0 && len(weights) > 0 {
+		if m := actionObject.FindStringSubmatchIndex(text); m != nil && m[3]-m[2] <= 45 {
+			start, end = m[2], m[3]
+		}
+	}
+	rendered := latex.EscapeLatex(text)
+	if end > start {
+		rendered = latex.EscapeLatex(text[:start]) + `\textbf{` + latex.EscapeLatex(text[start:end]) + `}` + latex.EscapeLatex(text[end:])
+	}
+	return `            \resumeItem{` + rendered + `}`, score
 }

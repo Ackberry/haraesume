@@ -74,3 +74,11 @@ func TestVerifiedProjectsSurviveModelChanges(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRoleBulletPreservesClaims(t *testing.T) {
+	p := ExtraProject{Name: "Board", Bullets: []string{"Created a report for staff.", `Built React dashboards for R&D at 25% load. \input{bad}`}}
+	block, ok := renderForRole(p, jobTerms("React"))
+	if !ok || !strings.Contains(block.source, `Built \textbf{React} dashboards for R\&D at 25\% load. \textbackslash{}input\{bad\}`) || strings.Index(block.source, "Built") > strings.Index(block.source, "Created") || p.Bullets[0] != "Created a report for staff." {
+		t.Fatal(block.source)
+	}
+}

@@ -23,7 +23,7 @@ func TestSummarizeFinalProjects(t *testing.T) {
 	summary = SummarizeChanges(projectResume, selected, fitted, job)
 	if !strings.Contains(summary, "Removed Server to fit one page.") ||
 		!strings.Contains(summary, "Trimmed secondary bullets from Cache & API to fit one page.") ||
-		strings.Contains(summary, "queues") || strings.Contains(summary, "Retained") {
+		!strings.Contains(summary, "queues") || strings.Contains(summary, "Retained") {
 		t.Fatalf("wrong page-fit summary: %s", summary)
 	}
 }
