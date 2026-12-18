@@ -28,7 +28,7 @@ Sign in with Google, upload a `.tex` resume, optionally add extra projects, past
 
 A returning user with an unexpired base resume starts at the extra-projects step.
 
-For Projects and Projects & Open Source sections using `\resumeProjectHeading` lists, the optimizer prefers matches to required job terms and keeps original projects on ties. If spacing adjustments cannot fit the selection on one page, it removes secondary bullets starting with the lowest-ranked projects, then drops whole projects from the bottom. At least one entry remains. Skip preserves project content. If the document still overflows or the page count cannot be verified, generation returns an error.
+For Projects and Projects & Open Source sections using `\resumeProjectHeading` lists, the optimizer prefers matches to required job terms and keeps original projects on ties. If spacing adjustments cannot fit the selection on one page, it removes secondary bullets starting with the lowest-ranked projects, then drops whole projects from the bottom. At least one entry remains. Skip preserves project content. If the document still overflows or the page count cannot be verified, generation returns an error. The change summary compares the original and final document, lists matching job terms for new entries and distinguishes ranking changes from cuts made for space.
 
 ```mermaid
 flowchart LR

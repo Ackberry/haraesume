@@ -61,7 +61,7 @@ func TestRankProjects(t *testing.T) {
 func TestVerifiedProjectsSurviveModelChanges(t *testing.T) {
 	base := strings.Replace(projectResume, `Projects \& Open Source`, "Projects", 1)
 	stubModelResponse(t, http.StatusOK, strings.ReplaceAll(base, "Original", "Fabricated")+"\n---CHANGES---\n- No skill changes.")
-	got, _, err := OptimizeResume(base, "Required Go, Redis", []ExtraProject{{Name: "Cache & API", TechStack: "Redis", Link: "javascript:bad", Bullets: []string{`Reduced cost 15% for tenant_a. \input{bad}`}}})
+	got, err := OptimizeResume(base, "Required Go, Redis", []ExtraProject{{Name: "Cache & API", TechStack: "Redis", Link: "javascript:bad", Bullets: []string{`Reduced cost 15% for tenant_a. \input{bad}`}}})
 	if err != nil {
 		t.Fatal(err)
 	}

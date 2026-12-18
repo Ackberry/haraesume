@@ -23,7 +23,7 @@ type projectSection struct {
 var (
 	headingRE = regexp.MustCompile(`(?m)^[ \t]*\\resumeProjectHeading\b`)
 	linkRE    = regexp.MustCompile(`\\href\{([^{}]+)\}`)
-	termRE    = regexp.MustCompile(`[a-z0-9]+(?:[./-][a-z0-9]+)*(?:\+\+|#)?`)
+	termRE    = regexp.MustCompile(`(?i)[a-z0-9]+(?:[./-][a-z0-9]+)*(?:\+\+|#)?`)
 )
 
 func projectTitle(title string) bool {
@@ -58,7 +58,18 @@ func parseProjects(doc string) (projectSection, bool) {
 			if link := linkRE.FindStringSubmatch(title); link != nil {
 				entry.link = strings.ReplaceAll(link[1], `\%`, "%")
 			}
-			entry.name = strings.Join(strings.Fields(latex.ToPlainText(linkRE.ReplaceAllString(title, ""))), " ")
+			titleParts := strings.Split(linkRE.ReplaceAllString(title, ""), `\&`)
+			for i, part := range titleParts {
+				titleParts[i] = latex.ToPlainText(part)
+				if strings.HasPrefix(part, " ") {
+					titleParts[i] = " " + titleParts[i]
+				}
+				if strings.HasSuffix(part, " ") {
+					titleParts[i] += " "
+				}
+			}
+			entry.name = strings.Join(strings.Fields(strings.Join(titleParts, "&")), " ")
+			entry.name = strings.ReplaceAll(entry.name, " -- ", " – ")
 			if entry.name == "" {
 				return projectSection{}, false
 			}
@@ -140,12 +151,13 @@ func jobTerms(job string) map[string]int {
 }
 
 func (p *projectBlock) rank(weights map[string]int) {
-	text := strings.ToLower(latex.ToPlainText(linkRE.ReplaceAllString(p.source, "")))
+	text := latex.ToPlainText(linkRE.ReplaceAllString(p.source, ""))
 	seen := map[string]bool{}
-	for _, word := range termRE.FindAllString(text, -1) {
+	for _, term := range termRE.FindAllString(text, -1) {
+		word := strings.ToLower(term)
 		if weights[word] > 0 && !seen[word] {
 			p.score += weights[word]
-			p.matches = append(p.matches, word)
+			p.matches = append(p.matches, term)
 			seen[word] = true
 		}
 	}

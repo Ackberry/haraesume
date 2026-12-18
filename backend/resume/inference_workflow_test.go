@@ -30,7 +30,7 @@ Python, Go
 \end{document}`
 
 const workflowJob = "Company: Example Observatory\nRequired: Go service development."
-const workflowSummary = "- Prioritized Go."
+const workflowSummary = "- Updated Technical Skills."
 
 func TestOptimizeAndExportResumeWithDeepSeek(t *testing.T) {
 	requireTeXCompiler(t)
@@ -38,7 +38,7 @@ func TestOptimizeAndExportResumeWithDeepSeek(t *testing.T) {
 	optimized := tailoredWorkflowResume()
 
 	t.Run("optimize", func(t *testing.T) {
-		stubWorkflowModel(t, modelReply{4096, http.StatusOK, optimized + "\n---CHANGES---\n" + workflowSummary})
+		stubWorkflowModel(t, modelReply{4096, http.StatusOK, optimized + "\n---CHANGES---\n- Projects untouched per constraints."})
 		var result httputil.OptimizeResponse
 		postWorkflow(t, "/api/optimize", handler.OptimizeResume, &result)
 		assertOptimizedResume(t, handler, result.OptimizedLatex, result.ChangesSummary)
@@ -72,7 +72,7 @@ func TestGenerateApplicationPackageWithDeepSeek(t *testing.T) {
 	requireTeXCompiler(t)
 	handler, outputRoot := newInferenceWorkflow(t)
 	stubWorkflowModel(t,
-		modelReply{4096, http.StatusOK, tailoredWorkflowResume() + "\n---CHANGES---\n" + workflowSummary},
+		modelReply{4096, http.StatusOK, tailoredWorkflowResume() + "\n---CHANGES---\n- Projects untouched per constraints."},
 		modelReply{120, http.StatusOK, `{"company_name":"Example Observatory Labs"}`},
 	)
 
@@ -211,4 +211,36 @@ func stubWorkflowModel(t *testing.T, replies ...modelReply) *workflowModelTransp
 		}
 	})
 	return transport
+}
+
+func TestOptimizeReportsVerifiedSwap(t *testing.T) {
+	requireTeXCompiler(t)
+	handler, _ := newInferenceWorkflow(t)
+	const original = `\documentclass{article}
+\newcommand{\resumeSubHeadingListStart}{}
+\newcommand{\resumeSubHeadingListEnd}{}
+\newcommand{\resumeItemListStart}{}
+\newcommand{\resumeItemListEnd}{}
+\newcommand{\resumeProjectHeading}[2]{\par #1}
+\newcommand{\resumeItem}[1]{\par #1}
+\begin{document}
+\section{Projects \& Open Source}
+\resumeSubHeadingListStart
+\resumeProjectHeading{\textbf{Studio} $|$ \emph{Swift}}{}
+\resumeItemListStart
+\resumeItem{Rendered audio.}
+\resumeItemListEnd
+\resumeSubHeadingListEnd
+\end{document}`
+	handler.state.SetBaseResume(config.AnonymousUserID, original)
+	handler.state.SetAdditionalProjects(config.AnonymousUserID, `[{"name":"Cache","tech_stack":"Go","bullets":["Stored keys."]}]`)
+	stubWorkflowModel(t, modelReply{4096, http.StatusOK, original + "\n---CHANGES---\n- Left Projects untouched per constraints."})
+	var result httputil.OptimizeResponse
+	postWorkflow(t, "/api/optimize", handler.OptimizeResume, &result)
+	if !strings.Contains(result.OptimizedLatex, "Stored keys.") || strings.Contains(result.OptimizedLatex, "Rendered audio.") {
+		t.Fatal(result.OptimizedLatex)
+	}
+	if !strings.Contains(result.ChangesSummary, "Added Cache for Go.") || !strings.Contains(result.ChangesSummary, "Studio") || strings.Contains(result.ChangesSummary, "untouched") {
+		t.Fatal(result.ChangesSummary)
+	}
 }

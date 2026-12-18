@@ -273,12 +273,13 @@ func (h *Handler) optimizeAndStore(ctx context.Context, userID, resume, jobDescr
 	if err != nil {
 		return "", "", nil, err
 	}
-	optimizedLatex, changesSummary, err = llm.OptimizeResume(resume, jobDescription, projects)
+	selected, err := llm.OptimizeResume(resume, jobDescription, projects)
 	if err != nil {
 		return "", "", nil, err
 	}
-	optimizedLatex, pdf, err = llm.FitProjects(optimizedLatex, len(projects) > 0)
+	optimizedLatex, pdf, err = llm.FitProjects(selected, len(projects) > 0)
 	if err == nil {
+		changesSummary = llm.SummarizeChanges(resume, selected, optimizedLatex, jobDescription)
 		h.state.SetOptimizedResume(userID, optimizedLatex)
 	}
 	return optimizedLatex, changesSummary, pdf, err
