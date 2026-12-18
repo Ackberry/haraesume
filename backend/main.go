@@ -49,7 +49,8 @@ func main() {
 	bh := builder.NewHandler()
 	wh := waitlist.NewHandler(wlStore, mailer)
 	requireAuth := auth.RequireAuth(authValidator)
-	llmLimiter := httputil.NewRateLimiter(1*time.Minute, auth.RequestUserID)
+	exemptUID := strings.TrimSpace(config.GetEnv("RATE_LIMIT_EXEMPT_UID"))
+	llmLimiter := httputil.NewRateLimiter(time.Minute, auth.RequestUserID, exemptUID)
 
 	// ── Firestore + JWKS init in background so server starts listening fast ──
 	var ready atomic.Bool

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"backend/config"
 )
 
 type userEntry struct {
@@ -18,19 +20,25 @@ type RateLimiter struct {
 	entries   map[string]*userEntry
 	window    time.Duration
 	extractID UserIDExtractor
+	exemptUID string
 }
 
-func NewRateLimiter(window time.Duration, extractID UserIDExtractor) *RateLimiter {
+func NewRateLimiter(window time.Duration, extractID UserIDExtractor, exemptUID string) *RateLimiter {
 	rl := &RateLimiter{
 		entries:   make(map[string]*userEntry),
 		window:    window,
 		extractID: extractID,
+		exemptUID: exemptUID,
 	}
 	go rl.cleanup()
 	return rl
 }
 
 func (rl *RateLimiter) Allow(userID string) bool {
+	if rl.exemptUID != "" && userID != config.AnonymousUserID && userID == rl.exemptUID {
+		return true
+	}
+
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 

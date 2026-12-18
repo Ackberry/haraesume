@@ -74,7 +74,7 @@ Report the checks run and the ones that still need a configured service or local
 | Waitlist | `GET /api/waitlist/status`, `POST /api/waitlist/notify-signup` |
 | Waitlist admin | `GET /api/admin/waitlist`, `POST /api/admin/waitlist/update` |
 
-The optimization and application-package routes share a per-user rate limiter. [Route registration](backend/main.go), [Rate limiter](backend/httputil/ratelimit.go)
+The optimization and application-package routes share a one-minute cooldown per user. Authentication runs first. The limiter exempts only the single verified UID configured in `RATE_LIMIT_EXEMPT_UID`. Empty and anonymous identities always remain limited. [Route registration](backend/main.go), [Rate limiter](backend/httputil/ratelimit.go)
 
 | Runtime | Configuration |
 | --- | --- |
