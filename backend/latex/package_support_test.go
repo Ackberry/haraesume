@@ -25,6 +25,7 @@ func TestExtractUsedPackages(t *testing.T) {
 func TestValidateSupportedPackagesAllowsTierOneSet(t *testing.T) {
 	source := `
 \documentclass{article}
+\usepackage[T1]{fontenc}
 \usepackage{geometry}
 \usepackage{xcolor,graphicx}
 \usepackage{multicol}
@@ -39,6 +40,7 @@ func TestValidateSupportedPackagesAllowsTierOneSet(t *testing.T) {
 func TestValidateSupportedPackagesRejectsUnsupported(t *testing.T) {
 	source := `
 \documentclass{article}
+\usepackage[T1]{fontenc}
 \usepackage{geometry}
 \usepackage{fontspec}
 \usepackage{fontawesome5}
