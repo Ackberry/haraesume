@@ -1,6 +1,7 @@
 package resume
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -136,7 +137,12 @@ func (h *Handler) projectsForUser(w http.ResponseWriter, r *http.Request, userID
 				httputil.WriteError(w, http.StatusInternalServerError, "Could not load saved projects")
 				return
 			}
-		} else if projects := h.loadExtraProjects(userID); projects != nil {
+		} else {
+			projects, err := h.loadExtraProjects(r.Context(), userID)
+			if err != nil {
+				httputil.WriteError(w, http.StatusInternalServerError, "Could not load active projects")
+				return
+			}
 			library.Projects = projects
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -190,16 +196,23 @@ func (h *Handler) projectsForUser(w http.ResponseWriter, r *http.Request, userID
 	})
 }
 
-func (h *Handler) loadExtraProjects(userID string) []llm.ExtraProject {
-	projJSON, ok := h.state.GetAdditionalProjects(userID)
-	if !ok || projJSON == "" {
-		return nil
+// An explicit empty selection means Skip. Only a missing selection falls back to Firestore.
+func (h *Handler) loadExtraProjects(ctx context.Context, userID string) ([]llm.ExtraProject, error) {
+	if raw, selected := h.state.GetAdditionalProjects(userID); selected {
+		var projects []llm.ExtraProject
+		if err := json.Unmarshal([]byte(raw), &projects); err != nil || projects == nil {
+			return nil, errors.New("invalid active project selection")
+		}
+		return projects, nil
 	}
-	var projects []llm.ExtraProject
-	if err := json.Unmarshal([]byte(projJSON), &projects); err != nil {
-		return nil
+	if userID == config.AnonymousUserID {
+		return []llm.ExtraProject{}, nil
 	}
-	return projects
+	library, err := h.storage.loadLibrary(ctx, userID)
+	if err != nil {
+		return nil, errors.New("could not load saved projects")
+	}
+	return library.Projects, nil
 }
 
 func (h *Handler) SetJobDescription(w http.ResponseWriter, r *http.Request) {
@@ -255,12 +268,21 @@ func (h *Handler) loadTailoringInputs(w http.ResponseWriter, r *http.Request, us
 	return resume, jobDescription, true
 }
 
-func (h *Handler) optimizeAndStore(userID, resume, jobDescription string) (optimizedLatex, changesSummary string, err error) {
-	optimizedLatex, changesSummary, err = llm.OptimizeResume(resume, jobDescription, h.loadExtraProjects(userID))
+func (h *Handler) optimizeAndStore(ctx context.Context, userID, resume, jobDescription string) (optimizedLatex, changesSummary string, pdf []byte, err error) {
+	projects, err := h.loadExtraProjects(ctx, userID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	selected, err := llm.OptimizeResume(resume, jobDescription, projects)
+	if err != nil {
+		return "", "", nil, err
+	}
+	optimizedLatex, pdf, err = llm.FitProjects(selected, len(projects) > 0)
 	if err == nil {
+		changesSummary = llm.SummarizeChanges(resume, selected, optimizedLatex, jobDescription)
 		h.state.SetOptimizedResume(userID, optimizedLatex)
 	}
-	return optimizedLatex, changesSummary, err
+	return optimizedLatex, changesSummary, pdf, err
 }
 
 func (h *Handler) OptimizeResume(w http.ResponseWriter, r *http.Request) {
@@ -275,9 +297,9 @@ func (h *Handler) OptimizeResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	optimizedLatex, changesSummary, err := h.optimizeAndStore(userID, resume, jobDescription)
+	optimizedLatex, changesSummary, _, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, fmt.Sprintf("LLM error: %v", err))
+		httputil.WriteError(w, http.StatusInternalServerError, fmt.Sprintf("Resume optimization failed: %v", err))
 		return
 	}
 
@@ -315,7 +337,7 @@ func (h *Handler) GenerateApplicationPackage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	optimizedLatex, changesSummary, err := h.optimizeAndStore(userID, resume, jobDescription)
+	optimizedLatex, changesSummary, resumePDF, err := h.optimizeAndStore(r.Context(), userID, resume, jobDescription)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, fmt.Sprintf("Resume generation failed: %v", err))
 		return
@@ -353,10 +375,7 @@ func (h *Handler) GenerateApplicationPackage(w http.ResponseWriter, r *http.Requ
 
 	var pdfWarnings []string
 	resumePDFPath := filepath.Join(outputDir, resumeBaseFilename+".pdf")
-	resumePDF, err := latex.CompileToSinglePagePDF(optimizedLatex)
-	if err != nil {
-		pdfWarnings = append(pdfWarnings, "Resume PDF generation failed: "+err.Error())
-	} else if err := os.WriteFile(resumePDFPath, resumePDF, 0o600); err != nil {
+	if err := os.WriteFile(resumePDFPath, resumePDF, 0o600); err != nil {
 		pdfWarnings = append(pdfWarnings, "Resume PDF save failed: "+err.Error())
 	} else {
 		response.ResumePDFPath = safeAbsPath(resumePDFPath)

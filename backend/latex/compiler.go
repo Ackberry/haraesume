@@ -1,9 +1,9 @@
 package latex
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,14 +19,9 @@ type compiler struct {
 }
 
 func CompileToPDF(latexSource string) ([]byte, error) {
-	pdf, _, err := compileToPDFInternal(latexSource)
-	return pdf, err
-}
-
-func compileToPDFInternal(latexSource string) ([]byte, string, error) {
 	tempDir, err := os.MkdirTemp("", "resume_*")
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to create temp directory: %w", err)
+		return nil, fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	defer os.RemoveAll(tempDir)
 
@@ -35,30 +30,30 @@ func compileToPDFInternal(latexSource string) ([]byte, string, error) {
 		latexSource = normalized
 	}
 	if latexSource == "" {
-		return nil, "", errors.New("no LaTeX source to compile")
+		return nil, errors.New("no LaTeX source to compile")
 	}
 	if err := ValidateSupportedPackages(latexSource); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	texPath := filepath.Join(tempDir, "resume.tex")
 	pdfPath := filepath.Join(tempDir, "resume.pdf")
 
 	if err := os.WriteFile(texPath, []byte(latexSource), 0o600); err != nil {
-		return nil, "", fmt.Errorf("failed to write LaTeX source: %w", err)
+		return nil, fmt.Errorf("failed to write LaTeX source: %w", err)
 	}
 
-	compilerLog, err := runCompiler(tempDir, texPath)
+	_, err = runCompiler(tempDir, texPath)
 	if err != nil {
-		return nil, compilerLog, err
+		return nil, err
 	}
 
 	pdfBytes, err := os.ReadFile(pdfPath)
 	if err != nil {
-		return nil, compilerLog, errors.New("failed to read PDF output")
+		return nil, errors.New("failed to read PDF output")
 	}
 
-	return pdfBytes, compilerLog, nil
+	return pdfBytes, nil
 }
 
 func runCompiler(tempDir, texPath string) (string, error) {
@@ -157,66 +152,59 @@ func runCompiler(tempDir, texPath string) (string, error) {
 	return "", fmt.Errorf("LaTeX compilation failed after trying %s. %s", strings.Join(attempted, ", "), failures[0])
 }
 
-const pageCountMarker = "HARAESUME_PAGES:"
+var ErrTooManyPages = errors.New("resume exceeds one page; shorten the base resume and try again")
 
-// CompileToSinglePagePDF compiles LaTeX and, if the result exceeds one page,
-// progressively tightens spacing/margins and recompiles until it fits.
-func CompileToSinglePagePDF(latexSource string) ([]byte, error) {
-	probed := injectPageCountProbe(latexSource)
-	pdf, compilerLog, err := compileToPDFInternal(probed)
+var docclassFontRe = regexp.MustCompile(`(\\documentclass\[[^\]]*)11pt([^\]]*\])`)
+var pageCountRe = regexp.MustCompile(`(?m)^Pages:[ \t]+([0-9]+)[ \t]*$`)
+
+// Inspect the actual PDF. TeX page counters may reset or omit a final float page.
+func CompileOnePage(source string) ([]byte, error) {
+	pdf, err := CompileToPDF(source)
 	if err != nil {
 		return nil, err
 	}
-
-	pages := extractPageCount(compilerLog)
-	if pages <= 1 {
-		return pdf, nil
+	cmd := exec.Command("pdfinfo", "-")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Stdin = bytes.NewReader(pdf)
+	info, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("could not verify page count with pdfinfo: %w", err)
 	}
-
-	log.Printf("Resume PDF has %d pages, applying spacing adjustments to fit single page", pages)
-
-	for level := 1; level <= 2; level++ {
-		tightened := injectPageCountProbe(tightenLatexSpacing(latexSource, level))
-		tightenedPDF, tightenedLog, compileErr := compileToPDFInternal(tightened)
-		if compileErr != nil {
-			log.Printf("Tightening level %d failed to compile: %v", level, compileErr)
-			continue
-		}
-		pages = extractPageCount(tightenedLog)
-		if pages <= 1 {
-			log.Printf("Tightening level %d succeeded: %d page(s)", level, pages)
-			return tightenedPDF, nil
-		}
-		log.Printf("Tightening level %d still produces %d pages", level, pages)
-		pdf = tightenedPDF
+	match := pageCountRe.FindSubmatch(info)
+	if len(match) != 2 {
+		return nil, errors.New("pdfinfo did not return a page count")
 	}
-
-	log.Printf("Could not reduce to single page after all tightening levels")
+	pages, err := strconv.Atoi(string(match[1]))
+	if err != nil || pages < 1 {
+		return nil, errors.New("invalid PDF page count")
+	}
+	if pages > 1 {
+		return nil, ErrTooManyPages
+	}
 	return pdf, nil
 }
 
-var docclassFontRe = regexp.MustCompile(`(\\documentclass\[[^\]]*)11pt([^\]]*\])`)
-var pageCountRe = regexp.MustCompile(pageCountMarker + `(\d+)`)
-
-func injectPageCountProbe(source string) string {
-	probe := `\AtEndDocument{\typeout{` + pageCountMarker + `\arabic{page}}}` + "\n"
-	idx := strings.Index(source, `\begin{document}`)
-	if idx < 0 {
-		return source
+// FitSinglePage keeps the verified LaTeX and its PDF together.
+func FitSinglePage(source string) (string, []byte, error) {
+	for level := 0; level <= 2; level++ {
+		candidate := source
+		if level > 0 {
+			candidate = tightenLatexSpacing(source, level)
+		}
+		pdf, err := CompileOnePage(candidate)
+		if err == nil {
+			return candidate, pdf, nil
+		}
+		if !errors.Is(err, ErrTooManyPages) {
+			return "", nil, err
+		}
 	}
-	return source[:idx] + probe + source[idx:]
+	return "", nil, ErrTooManyPages
 }
 
-func extractPageCount(compilerLog string) int {
-	m := pageCountRe.FindStringSubmatch(compilerLog)
-	if m == nil {
-		return 1
-	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 1
-	}
-	return n
+func CompileToSinglePagePDF(source string) ([]byte, error) {
+	_, pdf, err := FitSinglePage(source)
+	return pdf, err
 }
 
 func tightenLatexSpacing(source string, level int) string {

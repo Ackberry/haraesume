@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     texlive-fonts-recommended \
     texlive-xetex \
     latexmk \
+    poppler-utils \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

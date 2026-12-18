@@ -25,17 +25,20 @@ const workflowResume = `\documentclass{article}
 Maintained a Go service.
 \section{Education}
 Example University, B.S. in Computer Science
+\section{Technical Skills}
+Python, Go
 \end{document}`
 
 const workflowJob = "Company: Example Observatory\nRequired: Go service development."
-const workflowSummary = "- Clarified the education entry."
+const workflowSummary = "- Updated Technical Skills."
 
 func TestOptimizeAndExportResumeWithDeepSeek(t *testing.T) {
+	requireTeXCompiler(t)
 	handler, outputRoot := newInferenceWorkflow(t)
 	optimized := tailoredWorkflowResume()
 
 	t.Run("optimize", func(t *testing.T) {
-		stubWorkflowModel(t, modelReply{4096, http.StatusOK, optimized + "\n---CHANGES---\n" + workflowSummary})
+		stubWorkflowModel(t, modelReply{4096, http.StatusOK, optimized + "\n---CHANGES---\n- Projects untouched per constraints."})
 		var result httputil.OptimizeResponse
 		postWorkflow(t, "/api/optimize", handler.OptimizeResume, &result)
 		assertOptimizedResume(t, handler, result.OptimizedLatex, result.ChangesSummary)
@@ -69,7 +72,7 @@ func TestGenerateApplicationPackageWithDeepSeek(t *testing.T) {
 	requireTeXCompiler(t)
 	handler, outputRoot := newInferenceWorkflow(t)
 	stubWorkflowModel(t,
-		modelReply{4096, http.StatusOK, tailoredWorkflowResume() + "\n---CHANGES---\n" + workflowSummary},
+		modelReply{4096, http.StatusOK, tailoredWorkflowResume() + "\n---CHANGES---\n- Projects untouched per constraints."},
 		modelReply{120, http.StatusOK, `{"company_name":"Example Observatory Labs"}`},
 	)
 
@@ -101,7 +104,7 @@ func newInferenceWorkflow(t *testing.T) (*Handler, string) {
 }
 
 func tailoredWorkflowResume() string {
-	return strings.Replace(workflowResume, "Example University, B.S. in Computer Science", "B.S. in Computer Science, Example University", 1)
+	return strings.Replace(workflowResume, "Python, Go", "Go, Python", 1)
 }
 
 func postWorkflow(t *testing.T, path string, handler http.HandlerFunc, result any) {
@@ -128,6 +131,9 @@ func assertOptimizedResume(t *testing.T, handler *Handler, document, summary str
 
 func requireTeXCompiler(t *testing.T) {
 	t.Helper()
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("PDF workflow requires Poppler pdfinfo")
+	}
 	for _, name := range []string{"latexmk", "tectonic", "xelatex", "pdflatex"} {
 		if _, err := exec.LookPath(name); err == nil {
 			return
@@ -162,26 +168,26 @@ type modelReply struct {
 }
 
 type workflowModelTransport struct {
-	t       *testing.T
-	replies []modelReply
-	calls   int
+	t        *testing.T
+	replies  []modelReply
+	requests []llm.ChatRequest
 }
 
 func (transport *workflowModelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	transport.t.Helper()
 	defer req.Body.Close()
-	if transport.calls >= len(transport.replies) {
+	if len(transport.requests) >= len(transport.replies) {
 		transport.t.Fatal("unexpected model request")
 	}
-	reply := transport.replies[transport.calls]
-	transport.calls++
+	reply := transport.replies[len(transport.requests)]
 
 	var chat llm.ChatRequest
 	if err := json.NewDecoder(req.Body).Decode(&chat); err != nil {
 		transport.t.Fatalf("decode model request: %v", err)
 	}
+	transport.requests = append(transport.requests, chat)
 	if chat.MaxTokens != reply.maxTokens {
-		transport.t.Errorf("model call %d max_tokens = %d, want %d", transport.calls, chat.MaxTokens, reply.maxTokens)
+		transport.t.Errorf("model call %d max_tokens = %d, want %d", len(transport.requests), chat.MaxTokens, reply.maxTokens)
 	}
 	chunk, err := json.Marshal(map[string]any{
 		"choices": []any{map[string]any{"message": llm.ChatMessage{Role: "assistant", Content: reply.content}}},
@@ -192,7 +198,7 @@ func (transport *workflowModelTransport) RoundTrip(req *http.Request) (*http.Res
 	return &http.Response{StatusCode: reply.status, Body: io.NopCloser(bytes.NewReader(chunk))}, nil
 }
 
-func stubWorkflowModel(t *testing.T, replies ...modelReply) {
+func stubWorkflowModel(t *testing.T, replies ...modelReply) *workflowModelTransport {
 	t.Helper()
 	// Keep the workflow tests sequential while replacing the shared client's transport.
 	transport := &workflowModelTransport{t: t, replies: replies}
@@ -200,8 +206,41 @@ func stubWorkflowModel(t *testing.T, replies ...modelReply) {
 	http.DefaultClient = &http.Client{Transport: transport}
 	t.Cleanup(func() {
 		http.DefaultClient = original
-		if transport.calls != len(replies) {
-			t.Errorf("model calls = %d, want %d", transport.calls, len(replies))
+		if len(transport.requests) != len(replies) {
+			t.Errorf("model calls = %d, want %d", len(transport.requests), len(replies))
 		}
 	})
+	return transport
+}
+
+func TestOptimizeReportsVerifiedSwap(t *testing.T) {
+	requireTeXCompiler(t)
+	handler, _ := newInferenceWorkflow(t)
+	const original = `\documentclass{article}
+\newcommand{\resumeSubHeadingListStart}{}
+\newcommand{\resumeSubHeadingListEnd}{}
+\newcommand{\resumeItemListStart}{}
+\newcommand{\resumeItemListEnd}{}
+\newcommand{\resumeProjectHeading}[2]{\par #1}
+\newcommand{\resumeItem}[1]{\par #1}
+\begin{document}
+\section{Projects \& Open Source}
+\resumeSubHeadingListStart
+\resumeProjectHeading{\textbf{Studio} $|$ \emph{Swift}}{}
+\resumeItemListStart
+\resumeItem{Rendered audio.}
+\resumeItemListEnd
+\resumeSubHeadingListEnd
+\end{document}`
+	handler.state.SetBaseResume(config.AnonymousUserID, original)
+	handler.state.SetAdditionalProjects(config.AnonymousUserID, `[{"name":"Cache","tech_stack":"Go","bullets":["Stored keys."]}]`)
+	stubWorkflowModel(t, modelReply{4096, http.StatusOK, original + "\n---CHANGES---\n- Left Projects untouched per constraints."})
+	var result httputil.OptimizeResponse
+	postWorkflow(t, "/api/optimize", handler.OptimizeResume, &result)
+	if !strings.Contains(result.OptimizedLatex, "Stored keys.") || strings.Contains(result.OptimizedLatex, "Rendered audio.") {
+		t.Fatal(result.OptimizedLatex)
+	}
+	if !strings.Contains(result.ChangesSummary, "Added Cache for Go.") || !strings.Contains(result.ChangesSummary, "Studio") || strings.Contains(result.ChangesSummary, "untouched") {
+		t.Fatal(result.ChangesSummary)
+	}
 }

@@ -30,17 +30,17 @@ Example University, B.S. in Computer Science
 	).Replace(baseResume)
 	stubModelResponse(t, http.StatusOK, modelResume+"\n---CHANGES---\n"+summary)
 
-	gotLaTeX, gotSummary, err := OptimizeResume(baseResume, "Required: Go experience.", nil)
+	gotLaTeX, err := OptimizeResume(baseResume, "Required: Go experience.", nil)
 	if err != nil {
 		t.Fatalf("OptimizeResume returned an error: %v", err)
 	}
 
-	wantLaTeX := strings.Replace(baseResume, "Example University, B.S. in Computer Science", "B.S. in Computer Science, Example University", 1)
+	wantLaTeX := baseResume
 	if gotLaTeX != wantLaTeX {
 		t.Errorf("OptimizeResume LaTeX = %q, want %q", gotLaTeX, wantLaTeX)
 	}
-	if gotSummary != summary {
-		t.Errorf("OptimizeResume summary = %q, want %q", gotSummary, summary)
+	if gotSummary := SummarizeChanges(baseResume, gotLaTeX, gotLaTeX, "Go"); gotSummary != "- No content changes." {
+		t.Errorf("unexpected change summary %q", gotSummary)
 	}
 }
 
@@ -48,9 +48,9 @@ func TestOptimizeResumeRejectsIncompleteModelDocument(t *testing.T) {
 	stubModelResponse(t, http.StatusOK, "\\begin{document}\nIncomplete\n---CHANGES---\n- Edited.")
 
 	baseResume := "\\documentclass{article}\n\\begin{document}\nExample\n\\end{document}"
-	gotLaTeX, gotSummary, err := OptimizeResume(baseResume, "Required: Go experience.", nil)
-	if err == nil || gotLaTeX != "" || gotSummary != "" {
-		t.Fatalf("OptimizeResume = (%q, %q, %v), want empty output and an error", gotLaTeX, gotSummary, err)
+	gotLaTeX, err := OptimizeResume(baseResume, "Required: Go experience.", nil)
+	if err == nil || gotLaTeX != "" {
+		t.Fatalf("OptimizeResume = (%q, %v), want empty output and an error", gotLaTeX, err)
 	}
 	assertContains(t, err.Error(), "complete LaTeX document")
 }
