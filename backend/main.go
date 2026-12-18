@@ -132,7 +132,7 @@ func main() {
 	// Routes that need Firestore (gated by requireReady).
 	mux.Handle("/api/resume-status", requireAuth(resumeHandler((*resume.Handler).ResumeStatus)))
 	mux.Handle("/api/upload-resume", requireAuth(resumeHandler((*resume.Handler).UploadResume)))
-	mux.Handle("/api/additional-projects", requireAuth(resumeHandler((*resume.Handler).SetAdditionalProjects)))
+	mux.Handle("/api/additional-projects", requireAuth(resumeHandler((*resume.Handler).AdditionalProjects)))
 	mux.Handle("/api/job-description", requireAuth(resumeHandler((*resume.Handler).SetJobDescription)))
 	mux.Handle("/api/analyze-fit", requireAuth(resumeHandler((*resume.Handler).AnalyzeFit)))
 	mux.Handle("/api/optimize",

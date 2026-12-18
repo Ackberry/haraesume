@@ -121,20 +121,46 @@ func (h *Handler) UploadResume(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) SetAdditionalProjects(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AdditionalProjects(w http.ResponseWriter, r *http.Request) {
+	h.projectsForUser(w, r, auth.RequestUserID(r))
+}
+
+func (h *Handler) projectsForUser(w http.ResponseWriter, r *http.Request, userID string) {
+	persistent := userID != config.AnonymousUserID
+	if r.Method == http.MethodGet {
+		library := projectLibrary{Projects: []llm.ExtraProject{}}
+		if persistent {
+			var err error
+			library, err = h.storage.loadLibrary(r.Context(), userID)
+			if err != nil {
+				httputil.WriteError(w, http.StatusInternalServerError, "Could not load saved projects")
+				return
+			}
+		} else if projects := h.loadExtraProjects(userID); projects != nil {
+			library.Projects = projects
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httputil.WriteJSON(w, http.StatusOK, library)
+		return
+	}
 	if r.Method != http.MethodPost {
 		httputil.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
 	var payload struct {
-		Projects []llm.ExtraProject `json:"projects"`
+		projectLibrary
+		Clear bool `json:"clear"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, fmt.Sprintf("Invalid JSON: %v", err))
 		return
 	}
 
+	if payload.Projects == nil || (payload.Clear && len(payload.Projects) > 0) {
+		httputil.WriteError(w, http.StatusBadRequest, "Invalid project list")
+		return
+	}
 	for i := range payload.Projects {
 		payload.Projects[i].Name = llm.SanitizeUserInput(payload.Projects[i].Name)
 		payload.Projects[i].TechStack = llm.SanitizeUserInput(payload.Projects[i].TechStack)
@@ -150,7 +176,13 @@ func (h *Handler) SetAdditionalProjects(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	userID := auth.RequestUserID(r)
+	// Older clients submit [] for Skip. Only an explicit clear may erase the library.
+	if persistent && (len(payload.Projects) > 0 || payload.Clear) {
+		if err := h.storage.saveLibrary(r.Context(), userID, payload.projectLibrary); err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "Could not save projects")
+			return
+		}
+	}
 	h.state.SetAdditionalProjects(userID, string(data))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true,

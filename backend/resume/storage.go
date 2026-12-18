@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"backend/llm"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -91,4 +93,38 @@ func (st *Storage) PersistBaseResume(ctx context.Context, userID, content string
 		return fmt.Errorf("firestore write failed: %w", err)
 	}
 	return nil
+}
+
+// Project libraries outlive the seven-day base resume and are scoped to the authenticated user.
+type projectLibrary struct {
+	Projects []llm.ExtraProject `json:"projects" firestore:"projects"`
+}
+
+func (st *Storage) loadLibrary(ctx context.Context, uid string) (projectLibrary, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	library := projectLibrary{Projects: []llm.ExtraProject{}}
+	doc, err := st.client.Collection("projectLibraries").Doc(uid).Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return library, nil
+	}
+	if err != nil {
+		return library, err
+	}
+	if err := doc.DataTo(&library); err != nil {
+		return library, err
+	}
+	if library.Projects == nil {
+		return library, fmt.Errorf("invalid project library")
+	}
+	return library, nil
+}
+
+func (st *Storage) saveLibrary(ctx context.Context, uid string, library projectLibrary) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := st.client.Collection("projectLibraries").Doc(uid).Set(ctx, map[string]any{
+		"projects": library.Projects, "updated_at": firestore.ServerTimestamp,
+	})
+	return err
 }
