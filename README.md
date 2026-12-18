@@ -151,6 +151,7 @@ The **build** tab collects heading, education, experience, projects, skills, and
 | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Raw service account JSON. The container entrypoint writes it to `/app/secrets/service-account.json` and points `GOOGLE_APPLICATION_CREDENTIALS` at that file. |
 | `PORT` | Listen port. Default `3001`. |
 | `APPLICATIONS_ROOT_PATH` | Directory for generated resume PDFs. Default is `<repo>/applications`, or `/data/applications` when `/data` exists. |
+| `RATE_LIMIT_EXEMPT_UID` | Optional single Firebase UID exempt from the generation cooldown. Set it on the backend and restart. Leave it unset to limit every account. |
 | `ADMIN_UIDS` | Comma-separated Firebase uids allowed to call the waitlist admin routes. |
 | `RESEND_API_KEY` | Optional. Sends the waitlist signup confirmation from the Go API. |
 | `RESEND_FROM_EMAIL` | From address for that email. Default `onboarding@resend.dev`. |
@@ -184,7 +185,7 @@ The **build** tab collects heading, education, experience, projects, skills, and
 
 After sign-in, the app reads the Firestore waitlist document and `GET /api/waitlist/status`, then keeps the stronger status. Only `approved` opens the tailor and builder.
 
-`POST /api/optimize` and `POST /api/generate-application-package` share one limiter: one request per user per minute.
+`POST /api/optimize` and `POST /api/generate-application-package` share a one-minute cooldown per user. Only the authenticated UID matching `RATE_LIMIT_EXEMPT_UID` can bypass it. Anonymous requests and other administrators still follow the cooldown.
 
 ## Docker
 
