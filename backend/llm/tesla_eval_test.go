@@ -1,7 +1,7 @@
 package llm
 
 import (
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -56,7 +56,7 @@ func TestTeslaModuleInfrastructure(t *testing.T) {
 	full := evaluateModuleRole(t, modulePage)
 	core := evaluateModuleRole(t, moduleRole)
 	t.Logf("full posting %v, responsibilities and qualifications %v", full, core)
-	if strings.Join(full, ",") == "" || full[0] == full[1] {
-		t.Fatal("expected distinct named projects")
+	if !slices.Equal(full, core) || full[0] == full[1] {
+		t.Fatal("navigation, scheduling and benefits must not change selection")
 	}
 }

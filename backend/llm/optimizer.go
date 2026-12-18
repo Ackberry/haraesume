@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"backend/analysis"
 	"backend/latex"
 )
 
@@ -58,6 +59,7 @@ var CuratedSkillCandidates = []SkillCandidate{
 }
 
 func OptimizeResume(resumeLatex, jobDescription string, extraProjects []ExtraProject) (string, error) {
+	jobDescription = analysis.RoleText(jobDescription)
 	const maxSkillAdds = 5
 	targetedSkills := SuggestMissingTechnicalSkills(resumeLatex, jobDescription, maxSkillAdds)
 

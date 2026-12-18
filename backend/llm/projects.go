@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"backend/analysis"
 	"backend/latex"
 )
 
@@ -128,11 +129,9 @@ func projectKey(name string) string {
 
 func jobTerms(job string) map[string]int {
 	weights := map[string]int{}
-	for _, line := range strings.Split(strings.ToLower(job), "\n") {
-		weight := 1
-		if latex.ContainsAny(line, []string{"must", "required", "minimum"}) {
-			weight = 3
-		}
+	for _, requirement := range analysis.Requirements(job) {
+		weight := max(1, requirement.Weight)
+		line := strings.ToLower(requirement.Text)
 		for _, term := range termRE.FindAllString(line, -1) {
 			switch term {
 			case "the", "and", "for", "with", "from", "our", "your", "you", "this", "that", "have", "are", "will", "using",
