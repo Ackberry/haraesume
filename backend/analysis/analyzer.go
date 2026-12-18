@@ -191,7 +191,7 @@ func coveragePercent(items []SkillCoverage) float64 {
 }
 
 func missingSkillNames(items []SkillCoverage) []string {
-	var out []string
+	out := []string{}
 	for _, item := range items {
 		if !item.Matched {
 			out = append(out, item.Name)
@@ -202,7 +202,7 @@ func missingSkillNames(items []SkillCoverage) []string {
 
 func matchedSkillNames(items []SkillCoverage) []string {
 	seen := map[string]struct{}{}
-	var out []string
+	out := []string{}
 	for _, item := range items {
 		if !item.Matched {
 			continue
@@ -220,7 +220,7 @@ func matchedSkillNames(items []SkillCoverage) []string {
 }
 
 func lintATS(resumeLatex, resumeText string) []string {
-	var warnings []string
+	warnings := []string{}
 	wordCount := len(strings.Fields(resumeText))
 	bulletCount := len(extractBullets(resumeLatex))
 	lower := strings.ToLower(resumeText)
@@ -280,7 +280,7 @@ func findWeakBullets(resumeLatex, jobLower string) []string {
 		return scored[i].score < scored[j].score
 	})
 
-	var out []string
+	out := []string{}
 	for _, item := range scored {
 		if item.score > 2 {
 			continue
@@ -313,7 +313,7 @@ func extractBullets(resumeLatex string) []string {
 }
 
 func buildRecommendations(missing, strengths, atsWarnings, weakBullets []string) []string {
-	var out []string
+	out := []string{}
 	for _, skill := range missing {
 		out = append(out, "Add truthful evidence for "+skill+" if you have it.")
 		if len(out) == 3 {
