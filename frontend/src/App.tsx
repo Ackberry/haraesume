@@ -91,6 +91,13 @@ interface OptimizeApiResponse {
   changes_summary: string
 }
 
+interface SavedProject {
+  name: string
+  tech_stack: string
+  link?: string
+  bullets: string[]
+}
+
 interface SkillCoverage {
   name: string
   matched: boolean
@@ -237,6 +244,8 @@ function App() {
 
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
+      setProjectOwner(null)
+      setExtraProjects([emptyProject()])
       setFirebaseUser(u)
       setAuthLoading(false)
       if (u) {
@@ -272,6 +281,9 @@ function App() {
   const [showRetentionNotice, setShowRetentionNotice] = useState(false)
   const [changesSummary, setChangesSummary] = useState<string[]>([])
   const [extraProjects, setExtraProjects] = useState<BuilderProject[]>([emptyProject()])
+  const [projectOwner, setProjectOwner] = useState<string | null>(null)
+  const [libraryError, setLibraryError] = useState(false)
+  const [libraryAttempt, setLibraryAttempt] = useState(0)
   const [fitAnalysis, setFitAnalysis] = useState<FitAnalysisResponse | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -395,13 +407,14 @@ function App() {
       return
     }
 
+    let cancelled = false
     const checkResumeStatus = async () => {
       try {
         const res = await fetchWithRetry(() => apiFetch('/api/resume-status'))
         if (!res.ok) return
 
         const data: ResumeStatus = await res.json()
-        if (data.has_resume) {
+        if (!cancelled && data.has_resume) {
           setHasSavedResume(true)
           setStep('projects')
         }
@@ -411,7 +424,31 @@ function App() {
     }
 
     void checkResumeStatus()
+    return () => { cancelled = true }
   }, [apiFetch, firebaseUser, waitlistStatus])
+
+  useEffect(() => {
+    if (!firebaseUser || waitlistStatus !== 'approved') return
+    let cancelled = false
+    const loadLibrary = async () => {
+      setLibraryError(false)
+      try {
+        const res = await fetchWithRetry(() => apiFetch('/api/additional-projects'))
+        if (!res.ok) throw new Error('project library unavailable')
+        const { projects }: { projects: SavedProject[] } = await res.json()
+        const rows = projects.map(({ name, link, tech_stack, bullets }) => ({
+          name, link: link ?? '', techStack: tech_stack, bullets: bullets?.length ? bullets : [''],
+        }))
+        if (cancelled) return
+        setExtraProjects(rows.length ? rows : [emptyProject()])
+        setProjectOwner(firebaseUser.uid)
+      } catch {
+        if (!cancelled) setLibraryError(true)
+      }
+    }
+    void loadLibrary()
+    return () => { cancelled = true }
+  }, [apiFetch, firebaseUser, waitlistStatus, libraryAttempt])
 
   useEffect(() => {
     if (!firebaseUser || waitlistStatus !== 'approved') return
@@ -457,7 +494,6 @@ function App() {
       }
 
       setHasSavedResume(true)
-      setExtraProjects([emptyProject()])
       setFitAnalysis(null)
       setStep('projects')
     } catch (e) {
@@ -497,7 +533,8 @@ function App() {
     }
   }, [openFilePicker])
 
-  const handleProjectsSubmit = async (projectsToSend: BuilderProject[]) => {
+  const handleProjectsSubmit = async (projectsToSend: BuilderProject[], clear = false) => {
+    if (clear && !window.confirm('Delete all saved projects from your account?')) return
     setLoading(true)
     setError('')
     try {
@@ -505,6 +542,7 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          clear,
           projects: projectsToSend.filter((p) => p.name.trim()).map((p) => ({
             name: p.name,
             tech_stack: p.techStack,
@@ -516,6 +554,7 @@ function App() {
       if (!res.ok) {
         throw new Error(await readApiError(res))
       }
+      if (clear) setExtraProjects([emptyProject()])
       setStep('job')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'failed to save projects')
@@ -530,7 +569,17 @@ function App() {
       throw new Error(await readApiError(res))
     }
     const data: FitAnalysisResponse = await res.json()
-    setFitAnalysis(data)
+    // Older servers encode nil Go slices as null.
+    setFitAnalysis({
+      ...data,
+      missing_must_have: data.missing_must_have ?? [],
+      covered_strengths: data.covered_strengths ?? [],
+      required_skills: data.required_skills ?? [],
+      preferred_skills: data.preferred_skills ?? [],
+      ats_warnings: data.ats_warnings ?? [],
+      weak_bullets: data.weak_bullets ?? [],
+      top_recommendations: data.top_recommendations ?? [],
+    })
   }
 
   const handleJobSubmit = async () => {
@@ -994,61 +1043,76 @@ function App() {
                 <Stack spacing={5} w="full" align="center">
                   <Box textAlign="center">
                     <Heading size="md" mb={2}>extra projects</Heading>
-                    <Text color="ink.700">add projects not on your resume. the optimizer will swap in the most relevant ones for each job.</Text>
+                    <Text color="ink.700">continue saves your projects to your account until you delete them. skip leaves saved projects unchanged.</Text>
                   </Box>
 
-                  <Stack spacing={3} w="full">
-                    {extraProjects.map((proj, i) => (
-                      <Stack key={i} spacing={2} p={3} border="1px solid" borderColor="ink.200" w="full">
-                        {extraProjects.length > 1 && (
-                          <Flex justify="flex-end">
-                            <Button size="xs" variant="subtle" color="red.500" onClick={() => setExtraProjects(extraProjects.filter((_, j) => j !== i))}>remove</Button>
-                          </Flex>
-                        )}
-                        <HStack spacing={3} flexWrap="wrap">
-                          <Input flex="1" minW="200px" placeholder="project name" value={proj.name} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, name: e.target.value }; setExtraProjects(copy) }} />
-                          <Input flex="1" minW="200px" placeholder="link (optional)" value={proj.link} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, link: e.target.value }; setExtraProjects(copy) }} />
-                        </HStack>
-                        <Input placeholder="tech stack (e.g. React, Go, PostgreSQL)" value={proj.techStack} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, techStack: e.target.value }; setExtraProjects(copy) }} />
-                        <Stack spacing={1}>
-                          <Text fontSize="xs" color="ink.500">bullet points</Text>
-                          {proj.bullets.map((bullet, bi) => (
-                            <HStack key={bi} spacing={2}>
-                              <Input flex="1" size="sm" placeholder="bullet point" value={bullet} onChange={(e) => {
-                                const copy = [...extraProjects]
-                                const bullets = [...proj.bullets]
-                                bullets[bi] = e.target.value
-                                copy[i] = { ...proj, bullets }
-                                setExtraProjects(copy)
-                              }} />
-                              {proj.bullets.length > 1 && (
-                                <Button size="xs" variant="subtle" color="red.500" onClick={() => {
-                                  const copy = [...extraProjects]
-                                  copy[i] = { ...proj, bullets: proj.bullets.filter((_, j) => j !== bi) }
-                                  setExtraProjects(copy)
-                                }}>x</Button>
-                              )}
+                  {libraryError ? (
+                    <Flex gap={3} align="center">
+                      <Text>couldn’t load saved projects.</Text>
+                      <Button onClick={() => setLibraryAttempt((n) => n + 1)}>retry</Button>
+                      <Button isDisabled={loading} onClick={() => void handleProjectsSubmit([])}>skip</Button>
+                    </Flex>
+                  ) : projectOwner !== firebaseUser.uid ? (
+                    <Spinner label="loading saved projects" />
+                  ) : (
+                    <>
+                      <Stack spacing={3} w="full">
+                        {extraProjects.map((proj, i) => (
+                          <Stack key={i} spacing={2} p={3} border="1px solid" borderColor="ink.200" w="full">
+                            {extraProjects.length > 1 && (
+                              <Flex justify="flex-end">
+                                <Button size="xs" variant="subtle" color="red.500" onClick={() => setExtraProjects(extraProjects.filter((_, j) => j !== i))}>remove</Button>
+                              </Flex>
+                            )}
+                            <HStack spacing={3} flexWrap="wrap">
+                              <Input flex="1" minW="200px" placeholder="project name" value={proj.name} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, name: e.target.value }; setExtraProjects(copy) }} />
+                              <Input flex="1" minW="200px" placeholder="link (optional)" value={proj.link} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, link: e.target.value }; setExtraProjects(copy) }} />
                             </HStack>
-                          ))}
-                          <Button size="xs" variant="subtle" alignSelf="flex-start" onClick={() => {
-                            const copy = [...extraProjects]
-                            copy[i] = { ...proj, bullets: [...proj.bullets, ''] }
-                            setExtraProjects(copy)
-                          }}>+ bullet</Button>
-                        </Stack>
+                            <Input placeholder="tech stack (e.g. React, Go, PostgreSQL)" value={proj.techStack} onChange={(e) => { const copy = [...extraProjects]; copy[i] = { ...proj, techStack: e.target.value }; setExtraProjects(copy) }} />
+                            <Stack spacing={1}>
+                              <Text fontSize="xs" color="ink.500">bullet points</Text>
+                              {proj.bullets.map((bullet, bi) => (
+                                <HStack key={bi} spacing={2}>
+                                  <Input flex="1" size="sm" placeholder="bullet point" value={bullet} onChange={(e) => {
+                                    const copy = [...extraProjects]
+                                    const bullets = [...proj.bullets]
+                                    bullets[bi] = e.target.value
+                                    copy[i] = { ...proj, bullets }
+                                    setExtraProjects(copy)
+                                  }} />
+                                  {proj.bullets.length > 1 && (
+                                    <Button size="xs" variant="subtle" color="red.500" onClick={() => {
+                                      const copy = [...extraProjects]
+                                      copy[i] = { ...proj, bullets: proj.bullets.filter((_, j) => j !== bi) }
+                                      setExtraProjects(copy)
+                                    }}>x</Button>
+                                  )}
+                                </HStack>
+                              ))}
+                              <Button size="xs" variant="subtle" alignSelf="flex-start" onClick={() => {
+                                const copy = [...extraProjects]
+                                copy[i] = { ...proj, bullets: [...proj.bullets, ''] }
+                                setExtraProjects(copy)
+                              }}>+ bullet</Button>
+                            </Stack>
+                          </Stack>
+                        ))}
+                        <Button size="xs" variant="subtle" alignSelf="flex-start" onClick={() => setExtraProjects([...extraProjects, emptyProject()])}>+ add project</Button>
                       </Stack>
-                    ))}
-                    <Button size="xs" variant="subtle" alignSelf="flex-start" onClick={() => setExtraProjects([...extraProjects, emptyProject()])}>+ add project</Button>
-                  </Stack>
 
-                  <Flex gap={3} wrap="wrap" justify="center">
-                    <Button variant="subtle" onClick={() => void handleProjectsSubmit([])}>
-                      skip
-                    </Button>
-                    <Button onClick={() => void handleProjectsSubmit(extraProjects)} isDisabled={loading} leftIcon={loading ? <Spinner size="sm" /> : undefined}>
-                      {loading ? 'saving' : 'continue'}
-                    </Button>
-                  </Flex>
+                      <Flex gap={3} wrap="wrap" justify="center">
+                        <Button variant="subtle" color="red.500" isDisabled={loading} onClick={() => void handleProjectsSubmit([], true)}>
+                          delete all
+                        </Button>
+                        <Button variant="subtle" isDisabled={loading} onClick={() => void handleProjectsSubmit([])}>
+                          skip
+                        </Button>
+                        <Button onClick={() => void handleProjectsSubmit(extraProjects)} isDisabled={loading} leftIcon={loading ? <Spinner size="sm" /> : undefined}>
+                          {loading ? 'saving' : 'continue'}
+                        </Button>
+                      </Flex>
+                    </>
+                  )}
                 </Stack>
               )}
 

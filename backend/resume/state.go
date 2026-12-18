@@ -8,7 +8,7 @@ type UserState struct {
 	baseResume            *string
 	currentOptimized      *string
 	currentJobDescription *string
-	additionalProjects    *string // JSON-encoded []llm.ExtraProject
+	additionalProjects    *string // Active selection for this workflow, independent of the saved library.
 }
 
 type State struct {
@@ -38,7 +38,6 @@ func (s *State) SetBaseResume(userID, value string) {
 	v := value
 	state.baseResume = &v
 	state.currentOptimized = nil
-	state.additionalProjects = nil
 }
 
 func (s *State) SetOptimizedResume(userID, value string) {
@@ -111,4 +110,3 @@ func (s *State) GetAdditionalProjects(userID string) (string, bool) {
 	}
 	return *state.additionalProjects, true
 }
-

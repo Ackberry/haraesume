@@ -11,10 +11,10 @@ import (
 )
 
 type ExtraProject struct {
-	Name      string   `json:"name"`
-	TechStack string   `json:"tech_stack"`
-	Bullets   []string `json:"bullets"`
-	Link      string   `json:"link,omitempty"`
+	Name      string   `json:"name" firestore:"name"`
+	TechStack string   `json:"tech_stack" firestore:"tech_stack"`
+	Bullets   []string `json:"bullets" firestore:"bullets"`
+	Link      string   `json:"link,omitempty" firestore:"link"`
 }
 
 type SkillCandidate struct {

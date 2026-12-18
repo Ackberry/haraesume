@@ -36,7 +36,7 @@ Both web flows use `CompileToSinglePagePDF`. The compiler checks declared LaTeX 
 - With `AUTH_PROVIDER=firebase`, the API validates Firebase ID tokens and uses the token subject as the user ID. When the provider is unset, the middleware uses a shared anonymous identity. The React app gates its workflows on waitlist approval. Resume and builder routes enforce authentication through the middleware, while the admin handlers check `ADMIN_UIDS`. [Auth middleware](backend/auth/firebase.go), [Routes](backend/main.go), [Waitlist handlers](backend/waitlist/handler.go), [App](frontend/src/App.tsx)
 - The frontend uses Firestore for email waitlist records. The Go status and admin endpoints use a separate JSON-backed store. The public signup notification endpoint uses Resend for confirmation email when configured. [App](frontend/src/App.tsx), [Waitlist store](backend/waitlist/store.go), [Waitlist handlers](backend/waitlist/handler.go)
 - The backend persists base LaTeX in `resumes/<uid>` with an `expire_at` timestamp seven days after upload. The storage layer checks expiry when loading from Firestore. An already-cached base resume is served from memory without rechecking that timestamp. Physical deletion depends on Firestore TTL configuration. [Resume storage](backend/resume/storage.go)
-- The base resume cache, current job description, optimized LaTeX, and additional project pool are process-local. Changing the job description clears the optimized version. Uploading a base resume also resets the additional project pool. PDF artifacts written to disk follow the configured application output path and deployment volume. [Resume state](backend/resume/state.go), [Output path configuration](backend/config/config.go)
+- The base resume cache, current job description, optimized LaTeX, and active project selection are process-local. Changing the job description clears the optimized version. Authenticated users keep their project library in Firestore `projectLibraries/<uid>` across uploads, refreshes and restarts. Skip clears only the active selection. PDF artifacts written to disk follow the configured application output path and deployment volume. [Resume state](backend/resume/state.go), [Output path configuration](backend/config/config.go)
 - The server initializes the resume handlers in the background. `GET /health` returns HTTP 200 with `starting` or `healthy`, and Firestore-dependent routes return 503 before the readiness flag is set. The startup code discards the Firestore probe result, so the health status represents application initialization. [Startup and routes](backend/main.go)
 
 ## 3. Agent harness for development
@@ -69,7 +69,7 @@ Report the checks run and the ones that still need a configured service or local
 | Interface | Routes |
 | --- | --- |
 | Health | `GET /health` |
-| Resume workflow | `GET /api/resume-status`, `POST /api/upload-resume`, `POST /api/additional-projects`, `POST /api/job-description`, `POST /api/analyze-fit`, `POST /api/optimize`, `POST /api/generate-pdf`, `POST /api/generate-application-package` |
+| Resume workflow | `GET /api/resume-status`, `POST /api/upload-resume`, `GET /api/additional-projects`, `POST /api/additional-projects`, `POST /api/job-description`, `POST /api/analyze-fit`, `POST /api/optimize`, `POST /api/generate-pdf`, `POST /api/generate-application-package` |
 | Builder | `POST /api/builder/generate-pdf` |
 | Waitlist | `GET /api/waitlist/status`, `POST /api/waitlist/notify-signup` |
 | Waitlist admin | `GET /api/admin/waitlist`, `POST /api/admin/waitlist/update` |

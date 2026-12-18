@@ -176,7 +176,8 @@ The **build** tab collects heading, education, experience, projects, skills, and
 | Data | Where |
 | --- | --- |
 | Base resume | Firestore `resumes/{uid}`: `tex_content`, `uploaded_at`, `expire_at` (seven days after upload), `file_size`. An expired document is treated as missing. Physical deletion depends on a Firestore TTL policy on `expire_at`. |
-| Job description, optimized LaTeX, extra projects | Process memory. Saving a job description clears the optimized resume. Uploading a base resume clears both the optimized resume and the extra-project pool. |
+| Saved extra projects | Firestore `projectLibraries/{uid}` holds the authenticated user’s projects independently of the base resume. Continue saves named entries. Skip leaves the library intact. Delete all requires confirmation. |
+| Job description, optimized LaTeX, active project selection | Process memory. Saving a job description or uploading a base resume clears the optimized resume. Anonymous development sessions only use memory for projects. |
 | Generated PDFs | `APPLICATIONS_ROOT_PATH/<user-hash>/<company>/`. The intermediate `.tex` is removed after compile. The company folder name comes from a DeepSeek lookup, with a regex heuristic if that call fails. |
 | Waitlist used by the API and admin routes | JSON file: `/data/waitlist.json` when `/data` exists, otherwise `state/waitlist.json` relative to the process working directory. |
 | Waitlist used by the signup form | Firestore collection `waitlist`, document id = email, field `status` (`pending`, `invited`, or `approved`). |
@@ -231,7 +232,8 @@ Protected routes expect `Authorization: Bearer <Firebase ID token>` when `AUTH_P
 | GET | `/health` | `starting` or `healthy`, plus the app version. Always available. |
 | GET | `/api/resume-status` | Whether this user has an unexpired base resume. |
 | POST | `/api/upload-resume` | Multipart field `resume`. `.tex` and UTF-8 only. Writes Firestore. |
-| POST | `/api/additional-projects` | JSON `{ "projects": [...] }`. Kept in memory for this process. |
+| GET | `/api/additional-projects` | Returns the signed-in user’s saved projects, defaulting to an empty array. |
+| POST | `/api/additional-projects` | Saves and selects `{ "projects": [...] }`. An empty array skips projects for this workflow. Include `"clear": true` with an empty array to erase the saved list. |
 | POST | `/api/job-description` | JSON `{ "job_description": "..." }`. |
 | POST | `/api/analyze-fit` | Deterministic fit report for the saved resume and job description. |
 | POST | `/api/optimize` | LLM rewrite. Rate limited. Returns LaTeX and a changes summary. |
