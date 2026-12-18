@@ -79,6 +79,7 @@ var (
 )
 
 func AnalyzeResumeFit(resumeLatex, jobDescription string) FitReport {
+	jobDescription = RoleText(jobDescription)
 	resumeText := latex.ToPlainText(resumeLatex)
 	resumeLower := strings.ToLower(resumeText)
 	jobLower := strings.ToLower(jobDescription)

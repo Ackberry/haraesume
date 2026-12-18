@@ -63,3 +63,14 @@ func assertContains(t *testing.T, got, want string) {
 		t.Fatalf("expected output to contain %q\n\ngot:\n%s", want, got)
 	}
 }
+
+func TestBracedSkillsKeepGroupsAndAvoidOrphanAdditions(t *testing.T) {
+	original := `\section{Technical Skills}
+\textbf{Cloud}{: GCP (Cloud Run, BigQuery, Firestore), AWS, Docker, Kubernetes, PostgreSQL, Redis, pgvector} \\
+\textbf{Languages}{: Java, Python}
+\end{document}`
+	proposed := strings.Replace(original, "pgvector}", "pgvector, Infrastructure as Code}", 1)
+	got := PrioritizeTechnicalSkills(original, proposed, "Required Python AWS")
+	assertContains(t, got, `\textbf{Cloud}{: AWS, GCP (Cloud Run, BigQuery, Firestore), Docker, Kubernetes, PostgreSQL, Redis, pgvector} \\`)
+	assertContains(t, got, `\textbf{Languages}{: Python, Java}`)
+}

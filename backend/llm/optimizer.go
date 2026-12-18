@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
+	"backend/analysis"
 	"backend/latex"
 )
 
@@ -58,6 +60,7 @@ var CuratedSkillCandidates = []SkillCandidate{
 }
 
 func OptimizeResume(resumeLatex, jobDescription string, extraProjects []ExtraProject) (string, error) {
+	jobDescription = analysis.RoleText(jobDescription)
 	const maxSkillAdds = 5
 	targetedSkills := SuggestMissingTechnicalSkills(resumeLatex, jobDescription, maxSkillAdds)
 
@@ -222,7 +225,7 @@ func applyTechnicalSkills(original, proposed string) string {
 	return original
 }
 
-var technicalSkillLineRegex = regexp.MustCompile(`(?m)(\\textbf\{([^}]+)\}\s*:\s*)(.*?)(\s*\\\\)?$`)
+var technicalSkillLineRegex = regexp.MustCompile(`(?m)(\\textbf\{([^}]+)\}[ \t]*\{?[ \t]*:[ \t]*)(.*?)(\}?[ \t]*(?:\\\\)?[ \t]*)$`)
 
 func PrioritizeTechnicalSkills(originalLatex, optimizedLatex, jobDescription string) string {
 	optimizedSections := latex.ParseSections(optimizedLatex)
@@ -308,9 +311,29 @@ func prioritizeTechnicalSkillSection(sectionContent string, originalSkillsByCate
 			return ranked[i].Index < ranked[j].Index
 		})
 
+		// Reserve room for the submitted skills before accepting additions.
+		// Approximate one small-type line on a letter-size resume. The PDF
+		// compiler remains authoritative for physical page count.
+		const rowBudget = 105
+		remaining := rowBudget - utf8.RuneCountInString(matches[2])
+		for _, item := range ranked {
+			if !item.WasAdded {
+				remaining -= utf8.RuneCountInString(item.Text) + 2
+			}
+		}
 		reordered := make([]string, 0, len(ranked))
 		for _, item := range ranked {
+			if item.WasAdded && len(originalSkills) > 0 {
+				width := utf8.RuneCountInString(item.Text) + 2
+				if width > remaining {
+					continue
+				}
+				remaining -= width
+			}
 			reordered = append(reordered, item.Text)
+		}
+		if len(reordered) == 0 {
+			return line
 		}
 		return prefix + strings.Join(reordered, ", ") + suffix
 	})
@@ -342,7 +365,25 @@ func extractTechnicalSkillsByCategory(latexSource string) map[string]map[string]
 }
 
 func splitSkillItems(raw string) []string {
-	parts := strings.Split(raw, ",")
+	var parts []string
+	start, depth := 0, 0
+	for i, r := range raw {
+		switch r {
+		case '(', '{':
+			depth++
+		case ')', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, raw[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if depth != 0 {
+		return []string{raw}
+	}
+	parts = append(parts, raw[start:])
 	items := make([]string, 0, len(parts))
 	for _, part := range parts {
 		item := strings.TrimSpace(part)

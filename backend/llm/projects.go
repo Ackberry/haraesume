@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"backend/analysis"
 	"backend/latex"
 )
 
@@ -13,6 +14,7 @@ type projectBlock struct {
 	name, link, source string
 	score              int
 	matches            []string
+	evidence           map[string]int
 }
 
 type projectSection struct {
@@ -90,7 +92,7 @@ func (s projectSection) render() string {
 	return b.String()
 }
 
-func renderProject(p ExtraProject) (projectBlock, bool) {
+func renderForRole(p ExtraProject, weights map[string]int) (projectBlock, bool) {
 	clean := func(text string) string { return strings.Join(strings.Fields(text), " ") }
 	entry := projectBlock{name: clean(p.Name)}
 	if entry.name == "" {
@@ -106,14 +108,18 @@ func renderProject(p ExtraProject) (projectBlock, bool) {
 		heading += ` $|$ \emph{` + latex.EscapeLatex(tech) + `}`
 	}
 	var bullets []string
+	scores := map[string]int{}
 	for _, bullet := range p.Bullets {
 		if text := clean(bullet); text != "" {
-			bullets = append(bullets, `            \resumeItem{`+latex.EscapeLatex(text)+`}`)
+			formatted, score := projectBullet(text, weights)
+			scores[formatted] = score
+			bullets = append(bullets, formatted)
 		}
 	}
 	if len(bullets) == 0 {
 		return entry, false
 	}
+	sort.SliceStable(bullets, func(i, j int) bool { return scores[bullets[i]] > scores[bullets[j]] })
 	entry.source = `      \resumeProjectHeading
           {` + heading + `}{}
           \resumeItemListStart
@@ -126,41 +132,115 @@ func projectKey(name string) string {
 	return strings.Join(termRE.FindAllString(strings.ToLower(name), -1), " ")
 }
 
+// Directional evidence: PostgreSQL supports a database requirement, but
+// generic database experience cannot establish experience with PostgreSQL.
+var capability = map[string]string{
+	"postgresql": "databases", "mysql": "databases", "sqlite": "databases", "redis": "databases", "mongodb": "databases", "firestore": "databases", "sql": "databases", "pgvector": "databases",
+	"rest": "apis", "restful": "apis", "graphql": "apis", "grpc": "apis", "endpoints": "apis",
+	"langchain": "llm", "langgraph": "llm", "rag": "llm", "gemini": "llm", "openai": "llm",
+	"react": "frontend", "next.js": "frontend", "vue": "frontend", "angular": "frontend",
+	"service": "backend", "services": "backend", "fastapi": "backend", "flask": "backend", "django": "backend", "express.js": "backend", "node.js": "backend",
+	"deployed": "production", "multi-tenant": "production", "launched": "production",
+	"automated": "automation", "automate": "automation", "playwright": "automation",
+	"e2e": "testing", "tests": "testing", "tested": "testing", "pytest": "testing",
+	"operational": "operations",
+}
+var aliases = map[string]string{
+	"api": "apis", "database": "databases", "llms": "llm", "golang": "go", "react.js": "react", "reactjs": "react", "nextjs": "next.js", "express": "express.js", "postgres": "postgresql", "queue": "queues", "k8s": "kubernetes", "test": "testing", "front-end": "frontend", "back-end": "backend",
+}
+
+func canonical(term string) string {
+	word := strings.ToLower(term)
+	if alias := aliases[word]; alias != "" {
+		return alias
+	}
+	return word
+}
+
+var technicalTerms = func() map[string]bool {
+	m := map[string]bool{}
+	for name, group := range capability {
+		m[name] = true
+		m[group] = true
+	}
+	for _, word := range strings.Fields("go python java javascript typescript c++ c# swift swiftui rust kotlin scala bash linux http queues kubernetes docker aws gcp azure kafka terraform concurrency storage embeddings ai ml mcp debugging documentation") {
+		m[word] = true
+	}
+	return m
+}()
+
+func tokens(text string) []string {
+	return termRE.FindAllString(strings.ReplaceAll(text, "/", " "), -1)
+}
+
 func jobTerms(job string) map[string]int {
 	weights := map[string]int{}
-	for _, line := range strings.Split(strings.ToLower(job), "\n") {
-		weight := 1
-		if latex.ContainsAny(line, []string{"must", "required", "minimum"}) {
-			weight = 3
-		}
-		for _, term := range termRE.FindAllString(line, -1) {
-			switch term {
-			case "the", "and", "for", "with", "from", "our", "your", "you", "this", "that", "have", "are", "will", "using",
-				"experience", "required", "must", "minimum", "skills", "work", "team", "build", "built", "added", "develop",
-				"development", "software", "engineer", "engineering", "years", "strong", "tools", "data", "systems",
-				"support", "services", "design", "knowledge", "ability", "proficiency", "preferred", "including", "into",
-				"across", "through", "their", "new", "use", "based", "such", "can", "other", "all", "one", "more", "than", "well", "also", "who":
-				continue
-			}
-			if len(term) >= 3 || term == "go" || term == "ai" || term == "ml" || term == "ui" {
-				weights[term] = max(weights[term], weight)
-			}
+	for _, r := range analysis.Requirements(job) {
+		for _, term := range tokens(r.Text) {
+			word := canonical(term)
+			weights[word] = max(weights[word], r.Weight, 1)
 		}
 	}
 	return weights
 }
 
 func (p *projectBlock) rank(weights map[string]int) {
-	text := latex.ToPlainText(linkRE.ReplaceAllString(p.source, ""))
-	seen := map[string]bool{}
-	for _, term := range termRE.FindAllString(text, -1) {
-		word := strings.ToLower(term)
-		if weights[word] > 0 && !seen[word] {
-			p.score += weights[word]
-			p.matches = append(p.matches, term)
-			seen[word] = true
+	p.score, p.matches, p.evidence = 0, nil, map[string]int{}
+	heading, body, _ := strings.Cut(p.source, `\resumeItemListStart`)
+	_, stack, _ := strings.Cut(heading, "$|$")
+	// Accept new technology names from structured stacks. Limit free prose
+	// to technical signals so shared filler words cannot displace evidence.
+	for i, part := range []string{stack, body} {
+		text := latex.ToPlainText(strings.ReplaceAll(linkRE.ReplaceAllString(part, ""), `\%`, " percent "))
+		for _, term := range tokens(text) {
+			word := canonical(term)
+			if !technicalTerms[word] && (i == 1 || strings.Contains(" web and for with the open source cloud tools language development applications ", " "+word+" ")) {
+				continue
+			}
+			matched := false
+			for _, key := range []string{word, capability[word]} {
+				if w := weights[key]; w > 0 && p.evidence[key] == 0 {
+					p.evidence[key] = w
+					p.score += w
+					matched = true
+				}
+			}
+			if matched {
+				p.matches = append(p.matches, term)
+			}
 		}
 	}
+}
+
+// Reward new coverage while retaining the value of repeated core skills.
+// Scan in source order so original projects win ties.
+func complementary(pool []projectBlock, limit int) []projectBlock {
+	var result []projectBlock
+	covered := map[string]bool{}
+	for len(pool) > 0 && len(result) < limit {
+		best, high := 0, -1
+		for i, p := range pool {
+			score := p.score
+			for key, w := range p.evidence {
+				if !covered[key] {
+					score += 2 * w
+				}
+			}
+			if score > high {
+				best, high = i, score
+			}
+		}
+		// Beyond six entries, spend more space only on new role coverage.
+		if len(result) >= 6 && len(covered) > 0 && high == pool[best].score {
+			break
+		}
+		result = append(result, pool[best])
+		for key := range pool[best].evidence {
+			covered[key] = true
+		}
+		pool = append(pool[:best], pool[best+1:]...)
+	}
+	return result
 }
 
 func selectProjects(doc, job string, library []ExtraProject) string {
@@ -172,7 +252,7 @@ func selectProjects(doc, job string, library []ExtraProject) string {
 	weights := jobTerms(job)
 	candidates := s.entries
 	for _, p := range library {
-		if entry, valid := renderProject(p); valid {
+		if entry, valid := renderForRole(p, weights); valid {
 			candidates = append(candidates, entry)
 		}
 	}
@@ -192,8 +272,37 @@ func selectProjects(doc, job string, library []ExtraProject) string {
 		entry.rank(weights)
 		ranked = append(ranked, entry)
 	}
-	// Original entries win ties, so a swap requires stronger evidence.
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
-	s.entries = ranked[:min(limit, len(ranked))]
+	s.entries = complementary(ranked, limit)
 	return s.render()
+}
+
+// Preserve complete claims and escape every fragment, including emphasized text.
+// Prefer role evidence, falling back to the object of a common action verb.
+var actionObject = regexp.MustCompile(`(?i)^(?:built|created|developed|implemented|added|integrated|automated|deployed|fixed) (?:an? |the )?(.+?) (?:that|with|to|for|by|on|from|and|in) `)
+
+func projectBullet(text string, weights map[string]int) (string, int) {
+	best, start, end, score := 0, 0, 0, 0
+	seen := map[string]bool{}
+	for _, span := range termRE.FindAllStringIndex(text, -1) {
+		word := canonical(text[span[0]:span[1]])
+		if !technicalTerms[word] || seen[word] {
+			continue
+		}
+		seen[word] = true
+		relevance := weights[word] + weights[capability[word]]
+		score += relevance
+		if relevance > best {
+			best, start, end = relevance, span[0], span[1]
+		}
+	}
+	if len(weights) > 0 && (best == 0 || start == 0 || canonical(text[start:end]) == "tests") {
+		if m := actionObject.FindStringSubmatchIndex(text); m != nil && m[3]-m[2] <= 45 {
+			start, end = m[2], m[3]
+		}
+	}
+	rendered := latex.EscapeLatex(text)
+	if end > start {
+		rendered = latex.EscapeLatex(text[:start]) + `\textbf{` + latex.EscapeLatex(text[start:end]) + `}` + latex.EscapeLatex(text[end:])
+	}
+	return `            \resumeItem{` + rendered + `}`, score
 }
