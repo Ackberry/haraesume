@@ -3,7 +3,6 @@ package llm
 import (
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 
 	"backend/analysis"
@@ -14,6 +13,7 @@ type projectBlock struct {
 	name, link, source string
 	score              int
 	matches            []string
+	evidence           map[string]int
 }
 
 type projectSection struct {
@@ -127,39 +127,111 @@ func projectKey(name string) string {
 	return strings.Join(termRE.FindAllString(strings.ToLower(name), -1), " ")
 }
 
+// Directional evidence: PostgreSQL supports a database requirement, but
+// generic database experience cannot establish experience with PostgreSQL.
+var capability = map[string]string{
+	"postgresql": "databases", "mysql": "databases", "sqlite": "databases", "redis": "databases", "mongodb": "databases", "firestore": "databases", "sql": "databases", "pgvector": "databases",
+	"rest": "apis", "restful": "apis", "graphql": "apis", "grpc": "apis", "endpoints": "apis",
+	"langchain": "llm", "langgraph": "llm", "rag": "llm", "gemini": "llm", "openai": "llm",
+	"react": "frontend", "next.js": "frontend", "vue": "frontend", "angular": "frontend",
+	"service": "backend", "services": "backend", "fastapi": "backend", "flask": "backend", "django": "backend", "express.js": "backend", "node.js": "backend",
+	"deployed": "production", "multi-tenant": "production", "launched": "production",
+	"automated": "automation", "automate": "automation", "playwright": "automation",
+	"e2e": "testing", "tests": "testing", "tested": "testing", "pytest": "testing",
+	"operational": "operations",
+}
+var aliases = map[string]string{
+	"api": "apis", "database": "databases", "llms": "llm", "golang": "go", "react.js": "react", "reactjs": "react", "nextjs": "next.js", "express": "express.js", "postgres": "postgresql", "queue": "queues", "k8s": "kubernetes", "test": "testing", "front-end": "frontend", "back-end": "backend",
+}
+
+func canonical(term string) string {
+	word := strings.ToLower(term)
+	if alias := aliases[word]; alias != "" {
+		return alias
+	}
+	return word
+}
+
+var technicalTerms = func() map[string]bool {
+	m := map[string]bool{}
+	for name, group := range capability {
+		m[name] = true
+		m[group] = true
+	}
+	for _, word := range strings.Fields("go python java javascript typescript c++ c# swift swiftui rust kotlin scala bash linux http queues kubernetes docker aws gcp azure kafka terraform concurrency storage embeddings ai ml mcp debugging documentation") {
+		m[word] = true
+	}
+	return m
+}()
+
+func tokens(text string) []string {
+	return termRE.FindAllString(strings.ReplaceAll(text, "/", " "), -1)
+}
+
 func jobTerms(job string) map[string]int {
 	weights := map[string]int{}
-	for _, requirement := range analysis.Requirements(job) {
-		weight := max(1, requirement.Weight)
-		line := strings.ToLower(requirement.Text)
-		for _, term := range termRE.FindAllString(line, -1) {
-			switch term {
-			case "the", "and", "for", "with", "from", "our", "your", "you", "this", "that", "have", "are", "will", "using",
-				"experience", "required", "must", "minimum", "skills", "work", "team", "build", "built", "added", "develop",
-				"development", "software", "engineer", "engineering", "years", "strong", "tools", "data", "systems",
-				"support", "services", "design", "knowledge", "ability", "proficiency", "preferred", "including", "into",
-				"across", "through", "their", "new", "use", "based", "such", "can", "other", "all", "one", "more", "than", "well", "also", "who":
-				continue
-			}
-			if len(term) >= 3 || term == "go" || term == "ai" || term == "ml" || term == "ui" {
-				weights[term] = max(weights[term], weight)
-			}
+	for _, r := range analysis.Requirements(job) {
+		for _, term := range tokens(r.Text) {
+			word := canonical(term)
+			weights[word] = max(weights[word], r.Weight, 1)
 		}
 	}
 	return weights
 }
 
 func (p *projectBlock) rank(weights map[string]int) {
-	text := latex.ToPlainText(linkRE.ReplaceAllString(p.source, ""))
-	seen := map[string]bool{}
-	for _, term := range termRE.FindAllString(text, -1) {
-		word := strings.ToLower(term)
-		if weights[word] > 0 && !seen[word] {
-			p.score += weights[word]
-			p.matches = append(p.matches, term)
-			seen[word] = true
+	p.score, p.matches, p.evidence = 0, nil, map[string]int{}
+	heading, body, _ := strings.Cut(p.source, `\resumeItemListStart`)
+	_, stack, _ := strings.Cut(heading, "$|$")
+	// Accept new technology names from structured stacks. Limit free prose
+	// to technical signals so shared filler words cannot displace evidence.
+	for i, part := range []string{stack, body} {
+		text := latex.ToPlainText(strings.ReplaceAll(linkRE.ReplaceAllString(part, ""), `\%`, " percent "))
+		for _, term := range tokens(text) {
+			word := canonical(term)
+			if !technicalTerms[word] && (i == 1 || strings.Contains(" web and for with the open source cloud tools language development applications ", " "+word+" ")) {
+				continue
+			}
+			matched := false
+			for _, key := range []string{word, capability[word]} {
+				if w := weights[key]; w > 0 && p.evidence[key] == 0 {
+					p.evidence[key] = w
+					p.score += w
+					matched = true
+				}
+			}
+			if matched {
+				p.matches = append(p.matches, term)
+			}
 		}
 	}
+}
+
+// Reward new coverage while retaining the value of repeated core skills.
+// Scan in source order so original projects win ties.
+func complementary(pool []projectBlock, limit int) []projectBlock {
+	var result []projectBlock
+	covered := map[string]bool{}
+	for len(pool) > 0 && len(result) < limit {
+		best, high := 0, -1
+		for i, p := range pool {
+			score := p.score
+			for key, w := range p.evidence {
+				if !covered[key] {
+					score += 2 * w
+				}
+			}
+			if score > high {
+				best, high = i, score
+			}
+		}
+		result = append(result, pool[best])
+		for key := range pool[best].evidence {
+			covered[key] = true
+		}
+		pool = append(pool[:best], pool[best+1:]...)
+	}
+	return result
 }
 
 func selectProjects(doc, job string, library []ExtraProject) string {
@@ -191,8 +263,6 @@ func selectProjects(doc, job string, library []ExtraProject) string {
 		entry.rank(weights)
 		ranked = append(ranked, entry)
 	}
-	// Original entries win ties, so a swap requires stronger evidence.
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
-	s.entries = ranked[:min(limit, len(ranked))]
+	s.entries = complementary(ranked, limit)
 	return s.render()
 }

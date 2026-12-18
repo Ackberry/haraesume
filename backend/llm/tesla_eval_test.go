@@ -60,3 +60,19 @@ func TestTeslaModuleInfrastructure(t *testing.T) {
 		t.Fatal("navigation, scheduling and benefits must not change selection")
 	}
 }
+
+func TestComplementaryEvidence(t *testing.T) {
+	names := evaluateModuleRole(t, modulePage)
+	if !slices.Contains(names, "Workflow") || !slices.Contains(names, "Console") {
+		t.Fatal(names)
+	}
+	pool := []ExtraProject{
+		{Name: "Cache", TechStack: "Go, Redis", Bullets: []string{"Cached values."}},
+		{Name: "Replica", TechStack: "Go, Redis", Bullets: []string{"Copied values."}},
+		{Name: "UI", TechStack: "React", Bullets: []string{"Displayed a chart."}},
+	}
+	got, _ := parseProjects(selectProjects(projectResume, "Go Redis React", pool))
+	if got.entries[0].name != "Cache" || got.entries[1].name != "UI" {
+		t.Fatal(got)
+	}
+}
