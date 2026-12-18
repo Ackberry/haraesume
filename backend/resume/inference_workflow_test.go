@@ -162,26 +162,26 @@ type modelReply struct {
 }
 
 type workflowModelTransport struct {
-	t       *testing.T
-	replies []modelReply
-	calls   int
+	t        *testing.T
+	replies  []modelReply
+	requests []llm.ChatRequest
 }
 
 func (transport *workflowModelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	transport.t.Helper()
 	defer req.Body.Close()
-	if transport.calls >= len(transport.replies) {
+	if len(transport.requests) >= len(transport.replies) {
 		transport.t.Fatal("unexpected model request")
 	}
-	reply := transport.replies[transport.calls]
-	transport.calls++
+	reply := transport.replies[len(transport.requests)]
 
 	var chat llm.ChatRequest
 	if err := json.NewDecoder(req.Body).Decode(&chat); err != nil {
 		transport.t.Fatalf("decode model request: %v", err)
 	}
+	transport.requests = append(transport.requests, chat)
 	if chat.MaxTokens != reply.maxTokens {
-		transport.t.Errorf("model call %d max_tokens = %d, want %d", transport.calls, chat.MaxTokens, reply.maxTokens)
+		transport.t.Errorf("model call %d max_tokens = %d, want %d", len(transport.requests), chat.MaxTokens, reply.maxTokens)
 	}
 	chunk, err := json.Marshal(map[string]any{
 		"choices": []any{map[string]any{"message": llm.ChatMessage{Role: "assistant", Content: reply.content}}},
@@ -192,7 +192,7 @@ func (transport *workflowModelTransport) RoundTrip(req *http.Request) (*http.Res
 	return &http.Response{StatusCode: reply.status, Body: io.NopCloser(bytes.NewReader(chunk))}, nil
 }
 
-func stubWorkflowModel(t *testing.T, replies ...modelReply) {
+func stubWorkflowModel(t *testing.T, replies ...modelReply) *workflowModelTransport {
 	t.Helper()
 	// Keep the workflow tests sequential while replacing the shared client's transport.
 	transport := &workflowModelTransport{t: t, replies: replies}
@@ -200,8 +200,9 @@ func stubWorkflowModel(t *testing.T, replies ...modelReply) {
 	http.DefaultClient = &http.Client{Transport: transport}
 	t.Cleanup(func() {
 		http.DefaultClient = original
-		if transport.calls != len(replies) {
-			t.Errorf("model calls = %d, want %d", transport.calls, len(replies))
+		if len(transport.requests) != len(replies) {
+			t.Errorf("model calls = %d, want %d", len(transport.requests), len(replies))
 		}
 	})
+	return transport
 }

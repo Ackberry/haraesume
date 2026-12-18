@@ -44,6 +44,14 @@ func TestProjectLibrary(t *testing.T) {
 	defer client.Close()
 	uid := client.Collection("projectLibraries").NewDoc().ID
 	h := NewHandler(NewState(), NewStorage(client))
+	projectCount := func(user string) int {
+		t.Helper()
+		projects, err := h.loadExtraProjects(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(projects)
+	}
 	request := func(user, method, body string, want int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -57,16 +65,30 @@ func TestProjectLibrary(t *testing.T) {
 	const saved = `{"projects":[{"name":"Sample","tech_stack":"Go","bullets":["Built a CLI."],"link":"https://example.org"}]}`
 	request(uid, "POST", saved, 200)
 	h.state.SetBaseResume(uid, workflowResume)
-	if len(h.loadExtraProjects(uid)) != 1 {
+	if _, active := h.state.GetAdditionalProjects(uid); !active || projectCount(uid) != 1 {
 		t.Fatal("upload reset selection")
 	}
 	h = NewHandler(NewState(), NewStorage(client))
 	if request(uid, "GET", "", 200) != saved || request(uid+"2", "GET", "", 200) != empty {
 		t.Fatal("restart or isolation failed")
 	}
+	if projectCount(uid+"2") != 0 {
+		t.Fatal("another account inherited saved projects")
+	}
+	t.Run("optimizer includes the saved library after restart", func(t *testing.T) {
+		t.Setenv("DEEPSEEK_API_KEY", "workflow-test-key")
+		model := stubWorkflowModel(t, modelReply{4096, 200, tailoredWorkflowResume() + "\n---CHANGES---\n" + workflowSummary})
+		if _, _, err := h.optimizeAndStore(ctx, uid, workflowResume, workflowJob); err != nil {
+			t.Fatal(err)
+		}
+		if len(model.requests) != 1 || len(model.requests[0].Messages) != 2 ||
+			!strings.Contains(model.requests[0].Messages[1].Content, "Built a CLI.") {
+			t.Fatal("saved project missing from optimizer request")
+		}
+	})
 	request(uid, "POST", empty, 200)
 	request(uid, "POST", `{"projects":null}`, 400)
-	if len(h.loadExtraProjects(uid)) != 0 || request(uid, "GET", "", 200) != saved {
+	if projectCount(uid) != 0 || request(uid, "GET", "", 200) != saved {
 		t.Fatal("skip must preserve saved projects")
 	}
 	request(uid, "POST", `{"projects":[],"clear":true}`, 200)
@@ -76,9 +98,31 @@ func TestProjectLibrary(t *testing.T) {
 	request(uid, "POST", saved, 200)
 	cancel, cancelNow := context.WithCancel(ctx)
 	cancelNow()
+	fresh := NewHandler(NewState(), NewStorage(client))
+	if _, err := fresh.loadExtraProjects(cancel, uid); err == nil {
+		t.Fatal("failed library read silently discarded projects")
+	}
 	w := httptest.NewRecorder()
 	h.projectsForUser(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"projects":[],"clear":true}`)).WithContext(cancel), uid)
-	if w.Code != 500 || len(h.loadExtraProjects(uid)) != 1 {
+	if _, active := h.state.GetAdditionalProjects(uid); w.Code != 500 || !active || projectCount(uid) != 1 {
 		t.Fatal("failed write changed active selection")
+	}
+}
+
+func TestActiveSelectionTakesPrecedence(t *testing.T) {
+	h := NewHandler(NewState(), NewStorage(nil))
+	h.state.SetAdditionalProjects("user", `[{"name":"Chosen"}]`)
+	projects, err := h.loadExtraProjects(t.Context(), "user")
+	if err != nil || len(projects) != 1 || projects[0].Name != "Chosen" {
+		t.Fatalf("active projects = %v, error = %v", projects, err)
+	}
+	h.state.SetAdditionalProjects("user", "[]")
+	projects, err = h.loadExtraProjects(t.Context(), "user")
+	if err != nil || len(projects) != 0 {
+		t.Fatalf("skip returned %v, error = %v", projects, err)
+	}
+	h.state.SetAdditionalProjects("user", "null")
+	if _, err := h.loadExtraProjects(t.Context(), "user"); err == nil {
+		t.Fatal("invalid active selection was silently ignored")
 	}
 }
